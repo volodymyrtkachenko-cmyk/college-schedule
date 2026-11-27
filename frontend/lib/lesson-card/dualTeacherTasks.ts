@@ -58,8 +58,14 @@ export function groupDualTeacherTasks(
 
   const res: { teacher: string | null; items: ClassroomTaskItem[] }[] = [];
 
-  const first = effectiveSubgroup === 2 ? { label: label1, list: g1 } : { label: label0, list: g0 };
-  const second = effectiveSubgroup === 2 ? { label: label0, list: g0 } : { label: label1, list: g1 };
+  if (effectiveSubgroup === 1 || effectiveSubgroup === 2) {
+    const ownList = effectiveSubgroup === 2 ? g1 : g0;
+    const combined = [...ownList, ...others];
+    return combined.length > 0 ? [{ teacher: null, items: combined }] : [];
+  }
+
+  const first = { label: label0, list: g0 };
+  const second = { label: label1, list: g1 };
 
   if (first.list.length > 0) {
     res.push({ teacher: first.label, items: first.list });

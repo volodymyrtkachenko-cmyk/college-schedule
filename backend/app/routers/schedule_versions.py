@@ -254,13 +254,21 @@ async def revert_publication(
 
     slot_snapshots = [s for s in snapshots if s.before_data and '"slots"' in s.before_data]
     if slot_snapshots:
+        slot_group_ids = sorted({s.group_id for s in slot_snapshots})
         version_cond = (
             Schedule.version_id == pub.version_id
             if pub.version_id is not None
             else Schedule.version_id.is_(None)
         )
+        from app.models.entities import ScheduleOverride
+        sched_id_subq = select(Schedule.id).where(Schedule.group_id.in_(slot_group_ids), version_cond)
         await db.execute(
-            delete(Schedule).where(Schedule.group_id.in_(group_ids), version_cond)
+            update(ScheduleOverride)
+            .where(ScheduleOverride.schedule_id.in_(sched_id_subq))
+            .values(schedule_id=None)
+        )
+        await db.execute(
+            delete(Schedule).where(Schedule.group_id.in_(slot_group_ids), version_cond)
         )
 
         for snap in slot_snapshots:
@@ -285,7 +293,7 @@ async def revert_publication(
                     )
                 )
         await db.flush()
-        await reconcile_notes_after_publish(db, set(group_ids), user.id)
+        await reconcile_notes_after_publish(db, set(slot_group_ids), user.id)
 
     # Dismiss notification if it was for this publication
     try:
@@ -311,13 +319,36 @@ async def get_publications(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles("admin", "editor"))
 ):
-    from app.models.entities import SchedulePublication
+    from app.models.entities import SchedulePublication, SchedulePublicationSnapshot
     import json
-    publications = (await db.scalars(
-        select(SchedulePublication)
-        .order_by(SchedulePublication.timestamp.desc())
-        .limit(limit)
-    )).all()
+
+    allowed_groups: set[int] | None = None
+    if user.role == "editor":
+        u = await db.scalar(
+            select(User).options(selectinload(User.allowed_groups)).where(User.id == user.id)
+        )
+        allowed_groups = {g.id for g in u.allowed_groups} if u else set()
+        if not allowed_groups:
+            return []
+        pub_ids_subq = (
+            select(SchedulePublicationSnapshot.publication_id)
+            .where(SchedulePublicationSnapshot.group_id.in_(allowed_groups))
+            .distinct()
+        )
+        stmt = (
+            select(SchedulePublication)
+            .where(SchedulePublication.id.in_(pub_ids_subq))
+            .order_by(SchedulePublication.timestamp.desc())
+            .limit(limit)
+        )
+    else:
+        stmt = (
+            select(SchedulePublication)
+            .order_by(SchedulePublication.timestamp.desc())
+            .limit(limit)
+        )
+
+    publications = (await db.scalars(stmt)).all()
     
     result = []
     for p in publications:
@@ -362,11 +393,23 @@ async def get_publication_changes(
     if not pub:
         raise HTTPException(status_code=404, detail="Публікацію не знайдено")
 
-    snapshots = (await db.scalars(
+    allowed_groups: set[int] | None = None
+    if user.role == "editor":
+        u = await db.scalar(
+            select(User).options(selectinload(User.allowed_groups)).where(User.id == user.id)
+        )
+        allowed_groups = {g.id for g in u.allowed_groups} if u else set()
+
+    snapshots_stmt = (
         select(SchedulePublicationSnapshot)
         .where(SchedulePublicationSnapshot.publication_id == publication_id)
         .order_by(SchedulePublicationSnapshot.date, SchedulePublicationSnapshot.lesson_number)
-    )).all()
+    )
+    snapshots = (await db.scalars(snapshots_stmt)).all()
+    if allowed_groups is not None:
+        if snapshots and not any(s.group_id in allowed_groups for s in snapshots):
+            raise HTTPException(status_code=403, detail="Немає доступу до груп цієї публікації")
+        snapshots = [s for s in snapshots if s.group_id in allowed_groups]
 
     groups = {g.id: g.name for g in (await db.scalars(select(Group))).all()}
     changes = []
@@ -411,7 +454,7 @@ async def get_publication_changes(
 
     if not changes:
         # Fallback to ImportedScheduleChange
-        import_changes = (await db.scalars(
+        import_changes_stmt = (
             select(ImportedScheduleChange)
             .where(ImportedScheduleChange.publication_id == publication_id)
             .options(
@@ -419,7 +462,10 @@ async def get_publication_changes(
                 joinedload(ImportedScheduleChange.teacher),
             )
             .order_by(ImportedScheduleChange.date, ImportedScheduleChange.lesson_number)
-        )).all()
+        )
+        if allowed_groups is not None:
+            import_changes_stmt = import_changes_stmt.where(ImportedScheduleChange.group_id.in_(allowed_groups))
+        import_changes = (await db.scalars(import_changes_stmt)).all()
         for ic in import_changes:
             group_name = groups.get(ic.group_id, f"Група #{ic.group_id}")
             subj_name = ic.subject.name if ic.subject else ""

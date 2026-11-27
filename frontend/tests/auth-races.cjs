@@ -368,3 +368,49 @@ test("late GET response after invalidateEtagCache / auth.clear / auth.logout doe
   await mod.api.events.list({ group_id: 4 });
   assert.equal(seen[5].ifNoneMatch, null, "late GET after auth.logout must not repopulate ETag cache");
 });
+
+test("attachClassroomQueryParams never leaks secrets in query string and rawRequest survives Cyrillic localStorage values", async () => {
+  const store = new Map([
+    ["college_schedule_teacher_pin", "1234"],
+    ["schedule:classroom_session_token", "sess-tok"],
+    ["schedule:classroom_google_user_id", "uid-1"],
+    ["schedule:classroom_linked_email", "підключено"],
+  ]);
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+  };
+
+  let requestedUrl = "";
+  let sentHeaders = null;
+  const mod = loadTsModule(path.join(__dirname, "../lib/api.ts"), {
+    window: { localStorage: storage },
+    localStorage: storage,
+    fetch: async (url, init = {}) => {
+      requestedUrl = String(url);
+      sentHeaders = new Headers(init.headers);
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({ connected: true, last_synced_at: null }),
+      };
+    },
+  });
+
+  const clientMod = loadTsModule(path.join(__dirname, "../lib/api/client.ts"), {
+    window: { localStorage: storage },
+    localStorage: storage,
+  });
+  const params = new URLSearchParams();
+  clientMod.attachClassroomQueryParams(params);
+  assert.equal(params.toString(), "");
+
+  const res = await mod.api.classroom.groupStatus(85);
+  assert.equal(res.connected, true);
+  assert.ok(!requestedUrl.includes("?"));
+  assert.equal(sentHeaders.get("X-Teacher-Pin"), "1234");
+  assert.equal(sentHeaders.get("X-Classroom-Email"), null);
+});

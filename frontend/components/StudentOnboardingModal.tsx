@@ -26,6 +26,7 @@ interface OnboardingStep {
 
 export function StudentOnboardingModal({
   groupId,
+  onClose,
   onComplete,
 }: StudentOnboardingModalProps) {
   const { settings, updateSetting } = useUserSettings();
@@ -164,7 +165,7 @@ export function StudentOnboardingModal({
   return (
     <AppDialog
       isOpen
-      onClose={handleFinish}
+      onClose={onClose}
       variant="sheet"
       maxWidth="480px"
       closeDisabled={isLinkingClassroom}

@@ -1,3 +1,4 @@
+import { sanitizeHttpUrl } from "../classroomTaskFilter";
 import { ClassroomTaskItem, parseTaskDeadline } from "./taskDeadlines";
 
 let _taskMetaMapCache: Map<string, { title?: string; teacher?: string }> | null = null;
@@ -83,8 +84,9 @@ export function extractClassroomTasks(note?: string | null): ClassroomTaskItem[]
       const parts = raw.split("|").map((p) => p.trim()).filter(Boolean);
       if (parts.length < 2) continue;
       const leftPart = parts[0];
-      const urlPart = parts.find((p, idx) => idx > 0 && /^https?:\/\//i.test(p)) || parts[1];
-      if (!leftPart || !urlPart || !urlPart.startsWith("http")) continue;
+      const rawUrlPart = parts.find((p, idx) => idx > 0 && /^https?:\/\//i.test(p)) || parts[1];
+      const urlPart = sanitizeHttpUrl(rawUrlPart);
+      if (!leftPart || !urlPart) continue;
 
       let teacher: string | null = null;
       let rest = leftPart;
@@ -132,11 +134,11 @@ export function getVisibleUserNote(note?: string | null): string {
       if (trimmed.includes("🔒") || trimmed.includes("[🔒")) return "";
       if (/https?:\/\/classroom\.google\.com\//i.test(trimmed)) return "";
       const hadMeetingUrl =
-        /https?:\/\/(?:meet\.google\.com|[a-z0-9.-]*zoom\.us)\//i.test(line);
+        /https?:\/\/(?:meet\.google\.com|[a-z0-9.-]*zoom\.us|teams\.microsoft\.com|teams\.live\.com)\//i.test(line);
       // Прибираємо технічні уламки посилань, але не чіпаємо звичайні текстові нотатки
       const cleaned = line
         .replace(/\[🔒[^\]]*\]/gi, "")
-        .replace(/https?:\/\/(?:meet\.google\.com|[a-z0-9.-]*zoom\.us)\/[^\s|]+/gi, "")
+        .replace(/https?:\/\/(?:meet\.google\.com|[a-z0-9.-]*zoom\.us|teams\.microsoft\.com|teams\.live\.com)\/[^\s|]+/gi, "")
         .replace(/(?:Ідентифікатор(?:\s+конференції)?|Meeting\s*ID|ID)\s*[:\-]?\s*[\d\s\-]+/gi, "")
         .replace(/(?:Код(?:\s+доступ[уа])?|Passcode|Пароль)\s*[:\-]?\s*[A-Za-zА-Яа-яІіЇїЄєҐґ0-9_.\-]+/gi, "")
         .replace(/^(?:[1-9]\s*підгрупа|підгрупа\s*[1-9]|викладач)\s*[:\-]?\s*$/gi, "")

@@ -49,17 +49,16 @@ export function LessonNoteModal({
   const online = useOnlineStatus();
   const labelId = useId();
   const mounted = useRef(true);
+  const initialVisibleNote = getVisibleUserNote(
+    (lesson.note || "")
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("[TASK]"))
+      .join("\n")
+      .trim()
+  );
   const [note, setNote] = useState(lesson.note ?? "");
   const [revision, setRevision] = useState(lesson.note_revision ?? 0);
-  const [draft, setDraft] = useState(
-    getVisibleUserNote(
-      (lesson.note || "")
-        .split("\n")
-        .filter((l) => !l.trim().startsWith("[TASK]"))
-        .join("\n")
-        .trim()
-    )
-  );
+  const [draft, setDraft] = useState(initialVisibleNote);
   const [mode, setMode] = useState<"edit" | "history">(initialMode);
   const [prevMode, setPrevMode] = useState<"edit" | "history">(initialMode);
   const [hasSwitchedMode, setHasSwitchedMode] = useState(false);
@@ -142,14 +141,23 @@ export function LessonNoteModal({
     setBusy(true);
     setError(null);
     try {
-      if (remove) {
+      const shouldRemove = remove || !draft.trim();
+      if (shouldRemove) {
         await api.notes.remove(groupId, date, lesson.lesson_number, lesson.subject_id, revision);
         setNote("");
         setDraft("");
       } else {
         const saved = await api.notes.save(groupId, date, lesson.lesson_number, lesson.subject_id, draft, revision);
         setNote(saved.note);
-        setDraft(saved.note);
+        setDraft(
+          getVisibleUserNote(
+            (saved.note || "")
+              .split("\n")
+              .filter((l) => !l.trim().startsWith("[TASK]"))
+              .join("\n")
+              .trim()
+          )
+        );
       }
       try {
         invalidateScheduleCache();
@@ -164,7 +172,7 @@ export function LessonNoteModal({
     }
   }
 
-  const hasUnsavedChanges = draft.trim() !== note.trim();
+  const hasUnsavedChanges = draft.trim() !== initialVisibleNote.trim();
 
   return (
     <AppDialog
@@ -307,7 +315,7 @@ export function LessonNoteModal({
         <div className="sticky bottom-0 z-10 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5 border-t border-sys-border/50 bg-sys-bg/95 lg:bg-sys-bg/80 lg:backdrop-blur-xs p-4 sm:px-5 sm:py-3.5">
           {mode === "edit" ? (
             <>
-              {note ? (
+              {initialVisibleNote.trim() ? (
                 <button
                   type="button"
                   disabled={busy || !online}

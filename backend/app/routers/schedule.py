@@ -2,8 +2,9 @@ from app.core.time import today_local, now_local
 import logging
 from datetime import date, time, timedelta
 import time as _time
+from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select, delete
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
@@ -73,17 +74,15 @@ async def _has_admin_or_editor_access(request: Request | None, db: AsyncSession)
             if sub is not None:
                 if str(sub).isdigit():
                     u = await db.scalar(select(User).where(User.id == int(sub)))
-                if u is None:
+                else:
                     u = await db.scalar(select(User).where(User.username == str(sub)))
-            if u is not None:
+                if u is None:
+                    return False
                 if not u.is_active:
                     return False
                 if payload.get("session_version") and payload.get("session_version") != getattr(u, "session_version", 1):
                     return False
                 return u.role in ("admin", "editor")
-            role = payload.get("role")
-            if role in ("admin", "editor"):
-                return True
         except Exception:
             pass
     return False
@@ -244,6 +243,7 @@ async def _build_day_schedule(
 
 @router.get("/schedule", response_model=ScheduleResponse)
 async def schedule(
+    response: Response,
     request: Request = None,
     group_id: int | None = None,
     teacher_id: int | None = None,
@@ -252,6 +252,8 @@ async def schedule(
     include_cancelled: bool = Query(False),
     db: AsyncSession = Depends(get_db),
 ):
+    response.headers["Cache-Control"] = "private, no-cache"
+    response.headers["Vary"] = "Origin, Accept-Encoding, X-Classroom-Session, X-Classroom-User-Id, X-Classroom-Email, X-Teacher-Pin, Authorization"
     return await _build_day_schedule(
         request=request,
         group_id=group_id,
@@ -288,6 +290,7 @@ async def today(
         is_auth = await check_classroom_group_access(db, group_id, request)
 
     from app.services import cache_rev
+    is_privileged = await _has_admin_or_editor_access(request, db)
     cred_tag = "0"
     if teacher_id and not group_id and not is_auth and request:
         c_sess = request.headers.get("x-classroom-session") or request.query_params.get("classroom_session") or ""
@@ -296,7 +299,7 @@ async def today(
         if c_sess or c_uid or c_email:
             import hashlib
             cred_tag = hashlib.sha256(f"{c_sess}:{c_uid}:{c_email.strip().lower()}".encode()).hexdigest()[:8]
-    variant = f"today:{target.isoformat()}:{int(include_cancelled)}:{int(is_auth)}:{cred_tag}"
+    variant = f"today:{target.isoformat()}:{int(include_cancelled)}:{int(is_auth)}:{int(is_privileged)}:{cred_tag}"
     etag = cache_rev.schedule_etag(group_id=group_id, teacher_id=teacher_id, variant=variant)
     response.headers["ETag"] = etag
     has_auth_context = False
@@ -335,16 +338,6 @@ async def today(
             last_modified = last_modified.replace(tzinfo=datetime.timezone.utc)
         else:
             last_modified = last_modified.astimezone(datetime.timezone.utc)
-        if_modified_since = request.headers.get("if-modified-since")
-        if if_modified_since and not request.headers.get("if-none-match") and cache_rev.global_rev == 0:
-            try:
-                from email.utils import parsedate_to_datetime
-                client_time = parsedate_to_datetime(if_modified_since)
-                if last_modified <= client_time:
-                    return Response(status_code=304, headers=dict(response.headers))
-            except Exception:
-                pass
-        
         from email.utils import format_datetime
         response.headers["Last-Modified"] = format_datetime(last_modified, usegmt=True)
 
@@ -384,6 +377,7 @@ async def week(
         is_auth = await check_classroom_group_access(db, group_id, request)
 
     from app.services import cache_rev
+    is_privileged = await _has_admin_or_editor_access(request, db)
     cred_tag = "0"
     if teacher_id and not group_id and not is_auth and request:
         c_sess = request.headers.get("x-classroom-session") or request.query_params.get("classroom_session") or ""
@@ -392,7 +386,7 @@ async def week(
         if c_sess or c_uid or c_email:
             import hashlib
             cred_tag = hashlib.sha256(f"{c_sess}:{c_uid}:{c_email.strip().lower()}".encode()).hexdigest()[:8]
-    variant = f"week:{start.isoformat()}:{int(include_cancelled)}:{int(is_auth)}:{cred_tag}"
+    variant = f"week:{start.isoformat()}:{int(include_cancelled)}:{int(is_auth)}:{int(is_privileged)}:{cred_tag}"
     etag = cache_rev.schedule_etag(group_id=group_id, teacher_id=teacher_id, variant=variant)
     response.headers["ETag"] = etag
     has_auth_context = False
@@ -432,20 +426,9 @@ async def week(
             last_modified = last_modified.replace(tzinfo=datetime.timezone.utc)
         else:
             last_modified = last_modified.astimezone(datetime.timezone.utc)
-        if_modified_since = request.headers.get("if-modified-since")
-        if if_modified_since and not request.headers.get("if-none-match") and cache_rev.global_rev == 0:
-            try:
-                from email.utils import parsedate_to_datetime
-                client_time = parsedate_to_datetime(if_modified_since)
-                if last_modified <= client_time:
-                    return Response(status_code=304, headers=dict(response.headers))
-            except Exception:
-                pass
-        
         from email.utils import format_datetime
         response.headers["Last-Modified"] = format_datetime(last_modified, usegmt=True)
 
-    is_privileged = await _has_admin_or_editor_access(request, db)
     horizon_date = None if is_privileged else await _resolve_public_schedule_horizon(db)
     floor_date = None if is_privileged else await _resolve_public_schedule_floor(db)
     if (horizon_date is not None and start > horizon_date) or (floor_date is not None and (start + timedelta(days=4)) < floor_date):
@@ -599,11 +582,11 @@ async def delete_lesson(lesson_id: int, db: AsyncSession = Depends(get_db),
 
 
 class BulkCuratorRequest(BaseModel):
-    day_of_week: int
-    lesson_number: int
-    week_type: str
+    day_of_week: int = Field(ge=1, le=5)
+    lesson_number: int = Field(ge=1, le=4)
+    week_type: Literal["numerator", "denominator", "both"]
     group_ids: list[int]
-    action: str = "create" # "create" or "delete"
+    action: Literal["create", "delete"] = "create"
 
 @router.post("/schedule/bulk-curator")
 async def bulk_curator_hours(

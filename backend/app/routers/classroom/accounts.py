@@ -1,3 +1,4 @@
+import hashlib
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -157,7 +158,7 @@ async def bulk_import_group_students(
         db.add(
             GroupStudent(
                 group_id=group_id,
-                classroom_user_id=f"manual_{group_id}_{abs(hash(norm_name)) % 10**8}",
+                classroom_user_id=f"manual_{group_id}_{hashlib.sha256(norm_name.encode('utf-8')).hexdigest()[:10]}",
                 full_name=clean_name,
                 email=email[:150] if email else None,
                 photo_url=None,

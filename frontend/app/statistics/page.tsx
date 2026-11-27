@@ -1,5 +1,5 @@
 import { StatisticsClient } from "@/components/statistics/StatisticsClient";
-import { SITE_URL } from "@/lib/site";
+import { serializeJsonLd, SITE_URL } from "@/lib/site";
 
 export default function StatisticsPage() {
   const jsonLd = {
@@ -37,7 +37,7 @@ export default function StatisticsPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
       <StatisticsClient />
     </>

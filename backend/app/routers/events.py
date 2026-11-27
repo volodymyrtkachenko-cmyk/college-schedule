@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -101,12 +101,31 @@ async def _get_user_allowed_groups(db: AsyncSession, user: User) -> set[int]:
 
 @router.get("", response_model=list[EventResponseItem])
 async def list_events(
+    request: Request,
+    response: Response,
     group_id: Optional[int] = None,
     teacher_id: Optional[int] = None,
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
     db: AsyncSession = Depends(get_db),
 ):
+    from app.services.classroom_access import (
+        check_classroom_group_access,
+        sanitize_note_for_guest,
+        sanitize_room_for_guest,
+    )
+
+    response.headers["Vary"] = "Origin, Accept-Encoding, X-Classroom-Session, X-Classroom-User-Id, X-Classroom-Email, X-Teacher-Pin, Authorization"
+    has_auth_context = bool(
+        request.headers.get("authorization")
+        or request.headers.get("x-teacher-pin")
+        or request.headers.get("x-classroom-session")
+        or request.headers.get("x-classroom-user-id")
+        or request.headers.get("x-classroom-email")
+    )
+    if has_auth_context:
+        response.headers["Cache-Control"] = "private, no-cache"
+
     conds = []
     if group_id is not None:
         conds.append(AcademicEvent.group_id == group_id)
@@ -128,7 +147,17 @@ async def list_events(
         .order_by(AcademicEvent.event_date.asc(), AcademicEvent.start_time.asc())
     )
     rows = (await db.scalars(stmt)).all()
-    return [_serialize_event(r) for r in rows]
+    access_cache: dict[int, bool] = {}
+    items: list[EventResponseItem] = []
+    for r in rows:
+        item = _serialize_event(r)
+        if r.group_id not in access_cache:
+            access_cache[r.group_id] = await check_classroom_group_access(db, r.group_id, request)
+        if not access_cache[r.group_id]:
+            item.room, _ = sanitize_room_for_guest(item.room)
+            item.note, _ = sanitize_note_for_guest(item.note)
+        items.append(item)
+    return items
 
 
 @router.post("", response_model=EventResponseItem, status_code=status.HTTP_201_CREATED)

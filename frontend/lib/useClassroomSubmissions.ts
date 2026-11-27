@@ -327,13 +327,6 @@ export function saveClassroomSyncData(
     let detectedSub: number | null = null;
     if (subgroups && subgroups.length === 1 && (subgroups[0] === 1 || subgroups[0] === 2)) {
       detectedSub = subgroups[0];
-    } else {
-      const allTeachersStr = teachersList.join(" ").toLowerCase();
-      if (allTeachersStr.includes("токар") && !allTeachersStr.includes("хочин")) {
-        detectedSub = 1;
-      } else if (allTeachersStr.includes("хочин") && !allTeachersStr.includes("токар")) {
-        detectedSub = 2;
-      }
     }
     if (detectedSub) {
       localStorage.setItem(PERSONAL_SUBGROUP_KEY, String(detectedSub));

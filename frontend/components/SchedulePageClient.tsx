@@ -351,6 +351,7 @@ export function SchedulePageClient({
 
   useKeyboardScheduleNav({
     view: sel.view,
+    mode,
     isAnyModalOpen:
       showWelcome ||
       weekTypeSheetOpen ||

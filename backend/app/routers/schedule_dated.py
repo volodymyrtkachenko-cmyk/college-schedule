@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import date
-from typing import Optional, List
+from typing import Literal, Optional, List
 
 from app.database import get_db
 from app.models import ScheduleOverride, User, Group, Subject, Teacher, LessonOccurrenceNote, ImportedScheduleChange
@@ -25,10 +25,10 @@ def require_editor(user: User = Depends(get_current_user)):
 class DatedMovePayload(BaseModel):
     source_group_id: int
     source_date: date
-    source_lesson_number: int
+    source_lesson_number: int = Field(ge=1, le=4)
     target_group_id: int
     target_date: date
-    target_lesson_number: int
+    target_lesson_number: int = Field(ge=1, le=4)
     expected_note_revision: Optional[int] = None
     reason: Optional[str] = None
     idempotency_key: Optional[str] = None
@@ -36,12 +36,12 @@ class DatedMovePayload(BaseModel):
 class DatedCancelPayload(BaseModel):
     group_id: int
     date: date
-    lesson_number: int
+    lesson_number: int = Field(ge=1, le=4)
 
 class DatedReplacePayload(BaseModel):
     group_id: int
     date: date
-    lesson_number: int
+    lesson_number: int = Field(ge=1, le=4)
     subject_id: Optional[int] = None
     teacher_id: Optional[int] = None
     second_teacher_id: Optional[int] = None
@@ -51,29 +51,29 @@ class DatedReplacePayload(BaseModel):
 class DatedCopyPayload(BaseModel):
     source_group_id: int
     source_date: date
-    source_lesson_number: int
+    source_lesson_number: int = Field(ge=1, le=4)
     target_group_id: int
     target_date: date
-    target_lesson_number: int
+    target_lesson_number: int = Field(ge=1, le=4)
 
 class DatedSwapPayload(BaseModel):
     first_group_id: int
     first_date: date
-    first_lesson_number: int
+    first_lesson_number: int = Field(ge=1, le=4)
     second_group_id: int
     second_date: date
-    second_lesson_number: int
+    second_lesson_number: int = Field(ge=1, le=4)
 
 class DatedBatchItem(BaseModel):
     source_group_id: int
     source_date: date
-    source_lesson_number: int
+    source_lesson_number: int = Field(ge=1, le=4)
     target_group_id: int
     target_date: date
-    target_lesson_number: int
+    target_lesson_number: int = Field(ge=1, le=4)
 
 class DatedBatchPayload(BaseModel):
-    action: str  # "copy" or "move"
+    action: Literal["copy", "move"]
     items: List[DatedBatchItem]
     skip_conflicts: Optional[bool] = False
 
@@ -357,28 +357,62 @@ async def move_dated_lesson(
     if note and payload.expected_note_revision is not None and note.revision != payload.expected_note_revision:
         raise HTTPException(409, "Примітку вже змінили. Оновіть розклад.")
         
-    ovr_cancel = ScheduleOverride(
-        group_id=payload.source_group_id,
-        date=payload.source_date,
-        lesson_number=payload.source_lesson_number,
-        cancelled=True,
-        moved_to_date=payload.target_date,
-        moved_to_lesson=payload.target_lesson_number,
+    ovr_cancel = await db.scalar(
+        select(ScheduleOverride).where(
+            ScheduleOverride.group_id == payload.source_group_id,
+            ScheduleOverride.date == payload.source_date,
+            ScheduleOverride.lesson_number == payload.source_lesson_number,
+        )
     )
-    db.add(ovr_cancel)
-    
-    ovr_replace = ScheduleOverride(
-        group_id=payload.target_group_id,
-        date=payload.target_date,
-        lesson_number=payload.target_lesson_number,
-        subject_id=source_item.subject_id,
-        teacher_id=source_item.teacher_id,
-        second_teacher_id=source_item.second_teacher_id,
-        room=source_item.room,
-        stream_id=source_item.stream_id,
-        cancelled=False
+    if ovr_cancel is not None:
+        ovr_cancel.subject_id = None
+        ovr_cancel.teacher_id = None
+        ovr_cancel.second_teacher_id = None
+        ovr_cancel.room = None
+        ovr_cancel.stream_id = None
+        ovr_cancel.cancelled = True
+        ovr_cancel.moved_to_date = payload.target_date
+        ovr_cancel.moved_to_lesson = payload.target_lesson_number
+    else:
+        ovr_cancel = ScheduleOverride(
+            group_id=payload.source_group_id,
+            date=payload.source_date,
+            lesson_number=payload.source_lesson_number,
+            cancelled=True,
+            moved_to_date=payload.target_date,
+            moved_to_lesson=payload.target_lesson_number,
+        )
+        db.add(ovr_cancel)
+
+    ovr_replace = await db.scalar(
+        select(ScheduleOverride).where(
+            ScheduleOverride.group_id == payload.target_group_id,
+            ScheduleOverride.date == payload.target_date,
+            ScheduleOverride.lesson_number == payload.target_lesson_number,
+        )
     )
-    db.add(ovr_replace)
+    if ovr_replace is not None:
+        ovr_replace.subject_id = source_item.subject_id
+        ovr_replace.teacher_id = source_item.teacher_id
+        ovr_replace.second_teacher_id = source_item.second_teacher_id
+        ovr_replace.room = source_item.room
+        ovr_replace.stream_id = source_item.stream_id
+        ovr_replace.cancelled = False
+        ovr_replace.moved_to_date = None
+        ovr_replace.moved_to_lesson = None
+    else:
+        ovr_replace = ScheduleOverride(
+            group_id=payload.target_group_id,
+            date=payload.target_date,
+            lesson_number=payload.target_lesson_number,
+            subject_id=source_item.subject_id,
+            teacher_id=source_item.teacher_id,
+            second_teacher_id=source_item.second_teacher_id,
+            room=source_item.room,
+            stream_id=source_item.stream_id,
+            cancelled=False
+        )
+        db.add(ovr_replace)
     
     if note:
         note.group_id = payload.target_group_id

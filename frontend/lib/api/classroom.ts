@@ -1,6 +1,6 @@
 import {
-  attachClassroomQueryParams,
   authenticatedRequest,
+  getAuthContextCacheKey,
   GROUP_STATUS_CACHE_TTL,
   groupStatusCache,
   rawRequest,
@@ -35,10 +35,7 @@ export const classroomApi = {
       client_id: string;
     }>("/api/classroom/status"),
   groupStatus: (groupId: number) => {
-    const params = new URLSearchParams();
-    attachClassroomQueryParams(params);
-    const qs = params.toString();
-    const cacheKey = `${groupId}:${qs}`;
+    const cacheKey = `${groupId}:${getAuthContextCacheKey()}`;
     const cached = groupStatusCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.promise;
@@ -71,7 +68,7 @@ export const classroomApi = {
       }>;
       needs_reconnect?: boolean;
       requires_auth?: boolean;
-    }>(`/api/classroom/groups/${groupId}/status${qs ? `?${qs}` : ""}`).catch((err) => {
+    }>(`/api/classroom/groups/${groupId}/status`).catch((err) => {
       groupStatusCache.delete(cacheKey);
       throw err;
     });

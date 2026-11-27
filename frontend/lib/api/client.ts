@@ -3,6 +3,7 @@ import {
   clearStoredAdminSession,
   isJwtFresh,
   loadStoredAdminSession,
+  purgePrivateClientCaches,
   saveStoredAdminSession,
 } from "./authStorage";
 import { ApiError, AuthSupersededError, parseApiError } from "./errors";
@@ -94,20 +95,21 @@ export function localDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export function attachClassroomQueryParams(params: URLSearchParams): void {
-  if (typeof window !== "undefined") {
-    try {
-      const cSession = localStorage.getItem("schedule:classroom_session_token");
-      const cUid = localStorage.getItem("schedule:classroom_google_user_id");
-      const cEmail = localStorage.getItem("schedule:classroom_linked_email");
-      if (cSession && !params.has("classroom_session")) params.set("classroom_session", cSession);
-      if (cUid && !params.has("classroom_user_id")) params.set("classroom_user_id", cUid);
-      if (cEmail && cEmail !== "підключено" && !params.has("classroom_email")) {
-        params.set("classroom_email", cEmail);
-      }
-      const teacherPin = localStorage.getItem("college_schedule_teacher_pin");
-      if (teacherPin && !params.has("teacher_pin")) params.set("teacher_pin", teacherPin);
-    } catch {}
+export function attachClassroomQueryParams(_params: URLSearchParams): void {
+  // Classroom та teacher PIN передаються лише у заголовках запиту (X-Classroom-*, X-Teacher-Pin),
+  // щоб не залишати секрети в URL-рядку, історії браузера та серверних логах.
+}
+
+export function getAuthContextCacheKey(): string {
+  if (typeof window === "undefined") return `g:${authGeneration}`;
+  try {
+    const teacherPin = localStorage.getItem("college_schedule_teacher_pin") || "";
+    const cSession = localStorage.getItem("schedule:classroom_session_token") || "";
+    const cUid = localStorage.getItem("schedule:classroom_google_user_id") || "";
+    const cEmail = localStorage.getItem("schedule:classroom_linked_email") || "";
+    return `g:${authGeneration}:p:${hashKeyPart(teacherPin)}:s:${hashKeyPart(cSession)}:u:${hashKeyPart(cUid)}:e:${hashKeyPart(cEmail)}`;
+  } catch {
+    return `g:${authGeneration}`;
   }
 }
 
@@ -162,22 +164,26 @@ export async function rawRequest<T>(path: string, init: RequestInit = {}): Promi
   }
 
   if (typeof window !== "undefined") {
+    const safeSetHeader = (name: string, value: string | null) => {
+      if (!value || headers.has(name)) return;
+      if (!/^[\x20-\x7E]+$/.test(value)) return;
+      try {
+        headers.set(name, value);
+      } catch {}
+    };
     try {
-      const teacherPin = localStorage.getItem("college_schedule_teacher_pin");
-      if (teacherPin && !headers.has("X-Teacher-Pin")) {
-        headers.set("X-Teacher-Pin", teacherPin);
-      }
-      const classroomSession = localStorage.getItem("schedule:classroom_session_token");
-      if (classroomSession && !headers.has("X-Classroom-Session")) {
-        headers.set("X-Classroom-Session", classroomSession);
-      }
-      const classroomUid = localStorage.getItem("schedule:classroom_google_user_id");
-      if (classroomUid && !headers.has("X-Classroom-User-Id")) {
-        headers.set("X-Classroom-User-Id", classroomUid);
-      }
+      safeSetHeader("X-Teacher-Pin", localStorage.getItem("college_schedule_teacher_pin"));
+    } catch {}
+    try {
+      safeSetHeader("X-Classroom-Session", localStorage.getItem("schedule:classroom_session_token"));
+    } catch {}
+    try {
+      safeSetHeader("X-Classroom-User-Id", localStorage.getItem("schedule:classroom_google_user_id"));
+    } catch {}
+    try {
       const classroomEmail = localStorage.getItem("schedule:classroom_linked_email");
-      if (classroomEmail && !headers.has("X-Classroom-Email")) {
-        headers.set("X-Classroom-Email", classroomEmail);
+      if (classroomEmail && classroomEmail !== "підключено") {
+        safeSetHeader("X-Classroom-Email", classroomEmail);
       }
     } catch {}
   }
@@ -453,6 +459,7 @@ export const authApi = {
     accessToken = null;
     currentSession = null;
     clearStoredAdminSession();
+    purgePrivateClientCaches();
   },
   logout: async (): Promise<boolean> => {
     if (logoutPending) throw new Error("Вихід уже виконується.");

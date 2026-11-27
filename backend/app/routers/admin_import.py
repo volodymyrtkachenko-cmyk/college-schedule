@@ -155,4 +155,9 @@ async def migrate_from_neon(
     db: AsyncSession = Depends(get_db),
     _: object = Depends(require_roles("admin")),
 ):
+    if not settings.allow_db_migration_endpoint:
+        raise HTTPException(
+            status_code=403,
+            detail="Ендпоінт міграції БД вимкнено в конфігурації сервера (ALLOW_DB_MIGRATION_ENDPOINT=false)",
+        )
     return await migrate_from_neon_db(db, payload)

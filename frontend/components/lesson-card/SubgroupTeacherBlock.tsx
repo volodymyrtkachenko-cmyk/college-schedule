@@ -2,9 +2,9 @@
 
 import React from "react";
 import { Lesson } from "../../lib/api";
-import { MeetingInfo } from "../../lib/lesson-card";
+import { MeetingInfo, resolveSubgroupRooms } from "../../lib/lesson-card";
 import { QuickJumpTarget } from "../../lib/quickJump";
-import { MeetingActionBadge } from "./LessonCardMeetingControls";
+import { LockedMeetingBadge, MeetingActionBadge } from "./LessonCardMeetingControls";
 
 export type SubgroupBlockVariant = "desktop-day" | "mobile-day" | "week";
 
@@ -85,8 +85,8 @@ export function SubgroupTeacherBlock({
         <div
           className={
             isWeek
-              ? "flex items-center gap-1.5 min-w-0 text-xs text-sys-text-secondary mt-0.5"
-              : "flex items-center gap-1.5 sm:gap-2 min-w-0"
+              ? "flex flex-wrap items-center gap-1.5 min-w-0 text-xs text-sys-text-secondary mt-0.5"
+              : "flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0"
           }
         >
           <button
@@ -105,7 +105,7 @@ export function SubgroupTeacherBlock({
             <span className="h-1.5 w-1.5 rounded-full bg-sys-accent shrink-0" aria-hidden="true" />
             <span>{singleSubgroupIdx + 1} підгр.</span>
           </button>
-          <PersonIcon size={iconSize} />
+          {!isWeek && <PersonIcon size={iconSize} />}
           {onQuickJump ? (
             <button
               type="button"
@@ -117,7 +117,7 @@ export function SubgroupTeacherBlock({
                 variant === "desktop-day"
                   ? "text-xs sm:text-sm break-words leading-tight"
                   : variant === "mobile-day"
-                  ? "text-xs sm:text-sm break-words leading-tight min-w-0"
+                  ? "py-0.5 text-xs sm:text-sm break-words leading-tight min-w-0"
                   : "text-xs break-words leading-tight"
               }`}
               title={item.displayName}
@@ -160,10 +160,9 @@ export function SubgroupTeacherBlock({
           const isFaded =
             selectedSubgroup !== null && selectedSubgroup !== "all" && selectedSubgroup !== subNum;
           const ownMeeting = teacherMeetings[idx];
-          const ownRoom =
-            (idx === 0 ? lesson.teacher_room : lesson.second_teacher_room) ||
-            (idx === 0 ? rawRooms[0] || null : rawRooms[1] || null);
-          const formattedOwnRoom = ownRoom ? `ауд. ${ownRoom.replace(/^ауд\.?\s*/i, "")}` : "ауд. —";
+          const resolvedRooms = resolveSubgroupRooms(lesson, true);
+          const ownRoom = resolvedRooms[idx] ?? (idx === 0 ? rawRooms[0] || null : rawRooms[1] || null);
+          const formattedOwnRoom = ownRoom ? `ауд. ${ownRoom}` : "ауд. —";
 
           if (isWeek) {
             return (
@@ -225,10 +224,14 @@ export function SubgroupTeacherBlock({
                       meeting={ownMeeting}
                       variant="dual-week"
                       hasGroupAccess={hasGroupAccess}
-                      isLiveOrSoon={isLive && isMeetingLiveOrSoon}
+                      isLiveOrSoon={isMeetingLiveOrSoon}
                       onLockedClick={onLockedClick}
                       onLinkClick={onMeetingLinkClick}
                     />
+                  </div>
+                ) : !hasGroupAccess && !ownRoom && (lesson.has_protected_link || lesson.is_online) ? (
+                  <div className="flex items-center justify-end w-full pl-5">
+                    <LockedMeetingBadge size="tiny" onClick={onLockedClick} />
                   </div>
                 ) : ownRoom ? (
                   <div className="flex items-center justify-end w-full pl-5">
@@ -299,10 +302,12 @@ export function SubgroupTeacherBlock({
                   meeting={ownMeeting}
                   variant="dual-compact"
                   hasGroupAccess={hasGroupAccess}
-                  isLiveOrSoon={isLive && isMeetingLiveOrSoon}
+                  isLiveOrSoon={isMeetingLiveOrSoon}
                   onLockedClick={onLockedClick}
                   onLinkClick={onMeetingLinkClick}
                 />
+              ) : !hasGroupAccess && !ownRoom && (lesson.has_protected_link || lesson.is_online) ? (
+                <LockedMeetingBadge size="compact" onClick={onLockedClick} />
               ) : (
                 <span className="shrink-0 rounded-md border border-sys-border bg-sys-bg px-2 py-1 text-xs font-semibold leading-none text-sys-text-secondary whitespace-nowrap">
                   {formattedOwnRoom}
@@ -318,7 +323,7 @@ export function SubgroupTeacherBlock({
               meeting={row3Meetings[0]}
               variant="dual-compact"
               hasGroupAccess={hasGroupAccess}
-              isLiveOrSoon={isLive && isMeetingLiveOrSoon}
+              isLiveOrSoon={isMeetingLiveOrSoon}
               onLockedClick={onLockedClick}
               onLinkClick={onMeetingLinkClick}
             />

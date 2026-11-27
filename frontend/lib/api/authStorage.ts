@@ -61,3 +61,28 @@ export function clearStoredAdminSession(): void {
     localStorage.removeItem("schedule:has_admin_session");
   } catch {}
 }
+
+export function purgePrivateClientCaches(): void {
+  if (typeof window === "undefined") return;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (
+        k.startsWith("schedule:today:") ||
+        k.startsWith("schedule:week:") ||
+        k.startsWith("schedule:classroom_group_tasks:") ||
+        k === "schedule:classroom_tasks" ||
+        k.startsWith("schedule:last_synced_at:")
+      ) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {}
+  try {
+    if ("caches" in window && typeof window.caches?.delete === "function") {
+      void window.caches.delete("api-schedule").catch(() => {});
+      void window.caches.delete("api-classroom").catch(() => {});
+    }
+  } catch {}
+}

@@ -840,6 +840,7 @@ async def publish_draft(
                 publication_id=publication.id,
                 date=d_obj,
                 kind="substitution",
+                change_type=sub.get("change_type") or ("swap" if sub.get("is_swap") else "move" if sub.get("is_move") else "substitution"),
                 group_id=sub["group_id"],
                 subject_id=sub["subject_id"],
                 teacher_id=sub["teacher_id"],

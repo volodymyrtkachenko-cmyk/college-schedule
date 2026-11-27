@@ -1,5 +1,5 @@
 import { EducationalProcessClient } from "@/components/educational-process/EducationalProcessClient";
-import { SITE_URL } from "@/lib/site";
+import { serializeJsonLd, SITE_URL } from "@/lib/site";
 
 export default function EducationalProcessPage() {
   const jsonLd = {
@@ -37,7 +37,7 @@ export default function EducationalProcessPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
       <EducationalProcessClient />
     </>

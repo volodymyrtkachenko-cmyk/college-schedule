@@ -6,10 +6,13 @@ from typing import Optional, Sequence
 from fastapi import Request
 from sqlalchemy import select, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.models import ClassroomCredential, GroupStudent, User
-from app.core.security import decode_token, verify_classroom_session_token
+from app.core.rate_limit import get_real_client_ip
+from app.core.security import decode_token, is_token_blocklisted, verify_classroom_session_token
+from app.services.classroom.parser import BARE_MEET_RE, ZOOM_ID_RE
 
 import time as _time
 
@@ -17,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Regex to match video conference and classroom URLs in note/room
 MEETING_URL_RE = re.compile(
-    r"https?://(?:meet\.google\.com|[a-z0-9.-]*zoom\.us|teams\.microsoft\.com|teams\.live\.com)/[^\s<>\"')|]+",
+    r"https?://(?:meet\.google\.com|(?:[a-z0-9-]+\.)*zoom\.us|teams\.microsoft\.com|teams\.live\.com)/[^\s<>\"')|]+",
     re.IGNORECASE,
 )
 ZOOM_PASS_RE = re.compile(
@@ -28,6 +31,9 @@ ZOOM_PASS_RE = re.compile(
 _ACCESS_CACHE: dict[tuple, tuple[float, bool]] = {}
 _ACCESS_CACHE_TTL = 300.0  # 5 minutes
 _ACCESS_CACHE_MAX = 1000
+_PIN_FAIL_WINDOW = 60.0
+_PIN_FAIL_MAX = 15
+_PIN_FAIL_TRACKER: dict[str, list[float]] = {}
 
 
 def invalidate_classroom_access_cache(group_id: Optional[int] = None) -> None:
@@ -42,11 +48,12 @@ def invalidate_classroom_access_cache(group_id: Optional[int] = None) -> None:
 async def check_teacher_access(
     db: AsyncSession,
     request: Optional[Request] = None,
+    group_id: Optional[int] = None,
 ) -> bool:
     """
     Checks if the requester is an authorized teacher or admin:
-    - User has admin or editor JWT role
-    - Request carries valid X-Teacher-Pin or query param teacher_pin matching configured teacher PIN
+    - User has valid active non-revoked JWT (admin/teacher for any group, editor only for allowed_groups)
+    - Request carries valid X-Teacher-Pin header matching configured teacher PIN
     """
     if request is None:
         return False
@@ -57,22 +64,52 @@ async def check_teacher_access(
         token = auth_header.split(" ", 1)[1].strip()
         try:
             payload = decode_token(token, "access")
-            role = payload.get("role")
-            if role in ("admin", "editor", "teacher"):
-                return True
+            if not await is_token_blocklisted(db, payload.get("jti")):
+                sub = payload.get("sub")
+                u = None
+                if sub is not None:
+                    if str(sub).isdigit():
+                        u = await db.scalar(
+                            select(User)
+                            .options(selectinload(User.allowed_groups))
+                            .where(User.id == int(sub))
+                        )
+                    else:
+                        u = await db.scalar(
+                            select(User)
+                            .options(selectinload(User.allowed_groups))
+                            .where(User.username == str(sub))
+                        )
+                if u is not None and u.is_active:
+                    token_sv = payload.get("session_version")
+                    if not token_sv or token_sv == getattr(u, "session_version", 1):
+                        if u.role in ("admin", "teacher"):
+                            return True
+                        if u.role == "editor" and group_id is not None:
+                            if any(g.id == group_id for g in (u.allowed_groups or [])):
+                                return True
         except Exception:
             pass
 
-    # 2. Teacher PIN
-    provided_pin = (
-        request.headers.get("x-teacher-pin")
-        or request.query_params.get("teacher_pin")
-    )
+    # 2. Teacher PIN (header only, with per-IP failed attempt throttle)
+    provided_pin = request.headers.get("x-teacher-pin")
     if provided_pin:
+        client_ip = get_real_client_ip(request)
+        now_mono = _time.monotonic()
+        recent_fails = [t for t in _PIN_FAIL_TRACKER.get(client_ip, []) if now_mono - t < _PIN_FAIL_WINDOW]
+        if len(recent_fails) >= _PIN_FAIL_MAX:
+            return False
+
         from app.services.settings import settings_service
         expected_pin = (await settings_service.get_teacher_pin(db) or "").strip()
         if expected_pin and secrets.compare_digest(provided_pin.strip(), expected_pin):
+            _PIN_FAIL_TRACKER.pop(client_ip, None)
             return True
+
+        recent_fails.append(now_mono)
+        if len(_PIN_FAIL_TRACKER) >= _ACCESS_CACHE_MAX:
+            _PIN_FAIL_TRACKER.clear()
+        _PIN_FAIL_TRACKER[client_ip] = recent_fails
 
     return False
 
@@ -137,7 +174,7 @@ async def check_classroom_group_access(
         return False
 
     # 1. Check for teacher PIN or staff / admin JWT
-    if await check_teacher_access(db, request):
+    if await check_teacher_access(db, request, group_id=group_id):
         return True
 
     if not group_id:
@@ -253,6 +290,12 @@ def sanitize_note_for_guest(note: Optional[str]) -> tuple[Optional[str], bool]:
             line = re.sub(r"\|\s*\|", "|", line)
             line = re.sub(r"^\s*[|—–-]+\s*|\s*[|—–-]+\s*$", "", line)
             line = re.sub(r"\s{2,}", " ", line).strip()
+        if ZOOM_ID_RE.search(line):
+            had_meeting = True
+            line = ZOOM_ID_RE.sub("[🔒 Онлайн: Zoom]", line)
+        if BARE_MEET_RE.search(line):
+            had_meeting = True
+            line = BARE_MEET_RE.sub("[🔒 Онлайн: Meet]", line)
         if line.strip():
             sanitized_lines.append(line)
 
@@ -261,9 +304,9 @@ def sanitize_note_for_guest(note: Optional[str]) -> tuple[Optional[str], bool]:
 
 
 def sanitize_room_for_guest(room: Optional[str]) -> tuple[Optional[str], bool]:
-    """If room contains meeting URL, replace it with 'Онлайн'."""
+    """If room contains meeting URL or bare meeting code, replace it with 'Онлайн'."""
     if not room:
         return None, False
-    if MEETING_URL_RE.search(room):
+    if MEETING_URL_RE.search(room) or BARE_MEET_RE.search(room) or ZOOM_ID_RE.search(room):
         return "Онлайн", True
     return room, False

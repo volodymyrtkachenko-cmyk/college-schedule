@@ -702,6 +702,8 @@ export function ScheduleWeekGrid({
                 schedule={day}
                 mode="day"
                 scheduleMode={scheduleMode}
+                currentTeacherId={currentTeacherId}
+                currentTeacherName={currentTeacherName}
                 onQuickJump={onQuickJump}
                 isToday={day.date === kyivTodayIso}
                 weekNumber={weekNumber}

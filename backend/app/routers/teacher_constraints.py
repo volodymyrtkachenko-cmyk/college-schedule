@@ -34,10 +34,16 @@ async def create_constraint(
     teacher = await db.get(Teacher, payload.teacher_id)
     if not teacher or not teacher.is_active:
         raise HTTPException(status_code=400, detail="Викладача не знайдено")
+    term_cond = (
+        TeacherConstraint.term_id == payload.term_id
+        if payload.term_id is not None
+        else TeacherConstraint.term_id.is_(None)
+    )
     duplicate = await db.scalar(select(TeacherConstraint).where(
         TeacherConstraint.teacher_id == payload.teacher_id,
         TeacherConstraint.day_of_week == payload.day_of_week,
         TeacherConstraint.lesson_number == payload.lesson_number,
+        term_cond,
     ))
     if duplicate:
         raise HTTPException(status_code=409, detail="Це обмеження для викладача вже існує")

@@ -145,7 +145,7 @@ class Schedule(Base):
 class Feedback(Base):
     __tablename__ = "feedback"
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     message: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
@@ -437,7 +437,7 @@ class SchedulePublication(Base):
     __tablename__ = "schedule_publications"
     id: Mapped[int] = mapped_column(primary_key=True)
     version_id: Mapped[Optional[int]] = mapped_column(ForeignKey("schedule_versions.id", ondelete="CASCADE"), nullable=True, index=True)
-    actor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    actor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
     scope_manifest: Mapped[str] = mapped_column(Text)
     source_fingerprint: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

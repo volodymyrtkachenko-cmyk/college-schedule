@@ -1,6 +1,8 @@
 """Permanent schedule sync and Neon -> Supabase database migration services."""
 
+import ipaddress
 import logging
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from sqlalchemy import delete, insert, select, text, update
@@ -68,13 +70,29 @@ async def sync_permanent_schedule(db: AsyncSession, payload: PermanentSyncReques
     }
 
 
-async def migrate_from_neon_db(db: AsyncSession, payload: MigrateRequest) -> dict:
-    """Migrate data from an external Neon PostgreSQL database into the active database."""
-    neon_url = payload.neon_url.strip()
+def _validate_remote_db_url(raw_url: str) -> str:
+    neon_url = raw_url.strip()
     if neon_url.startswith("postgresql://"):
         neon_url = neon_url.replace("postgresql://", "postgresql+psycopg://", 1)
     elif neon_url.startswith("postgres://"):
         neon_url = neon_url.replace("postgres://", "postgresql+psycopg://", 1)
+
+    parsed = urlsplit(neon_url)
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "169.254.169.254"):
+        raise HTTPException(status_code=400, detail="Недозволена адреса зовнішньої БД")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if ip_obj.is_loopback or ip_obj.is_private or ip_obj.is_link_local or ip_obj.is_reserved:
+            raise HTTPException(status_code=400, detail="Недозволена приватна IP-адреса БД")
+    except ValueError:
+        pass
+    return neon_url
+
+
+async def migrate_from_neon_db(db: AsyncSession, payload: MigrateRequest) -> dict:
+    """Migrate data from an external Neon PostgreSQL database into the active database."""
+    neon_url = _validate_remote_db_url(payload.neon_url)
 
     remote_engine = create_async_engine(neon_url)
     stats = {}
@@ -114,29 +132,31 @@ async def migrate_from_neon_db(db: AsyncSession, payload: MigrateRequest) -> dic
     ]
 
     try:
-        # Step 1: Wipe existing Supabase data if requested
-        existing_dest_tables = set(
-            (await db.execute(
-                text("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
-            )).scalars().all()
-        )
-
-        if payload.wipe_supabase:
-            logger.info("Wiping all Supabase application tables before migration...")
-            tables_to_truncate = [t for t in reversed(tables_to_check) if t in existing_dest_tables]
-            if tables_to_truncate:
-                truncate_stmt = f"TRUNCATE TABLE {', '.join(tables_to_truncate)} CASCADE;"
-                try:
-                    await db.execute(text(truncate_stmt))
-                    await db.commit()
-                    stats["wiped"] = True
-                    logger.info("Supabase application tables successfully truncated.")
-                except Exception as w_err:
-                    logger.error(f"Failed to truncate tables: {w_err}")
-                    await db.rollback()
-                    return {"status": "error", "error": f"Truncate failed: {w_err}"}
-
         async with remote_engine.connect() as remote_conn:
+            # Verify remote DB connectivity BEFORE wiping local tables
+            await remote_conn.execute(text("SELECT 1"))
+
+            existing_dest_tables = set(
+                (await db.execute(
+                    text("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
+                )).scalars().all()
+            )
+
+            if payload.wipe_supabase:
+                logger.info("Wiping all Supabase application tables before migration...")
+                tables_to_truncate = [t for t in reversed(tables_to_check) if t in existing_dest_tables]
+                if tables_to_truncate:
+                    truncate_stmt = f"TRUNCATE TABLE {', '.join(tables_to_truncate)} CASCADE;"
+                    try:
+                        await db.execute(text(truncate_stmt))
+                        await db.commit()
+                        stats["wiped"] = True
+                        logger.info("Supabase application tables successfully truncated.")
+                    except Exception as w_err:
+                        logger.error(f"Failed to truncate tables: {w_err}")
+                        await db.rollback()
+                        return {"status": "error", "error": f"Truncate failed: {w_err}"}
+
             try:
                 await db.execute(text("SET session_replication_role = 'replica'"))
             except Exception:

@@ -7,7 +7,10 @@ from typing import Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 _DIR_CACHE: dict[tuple[Any, int], Any] = {}
+_DIR_CACHE_TS: dict[tuple[Any, int], float] = {}
 _DIR_JSON_CACHE: dict[tuple[str, int, Any], bytes] = {}
+_DIR_JSON_CACHE_TS: dict[tuple[str, int, Any], float] = {}
+_DIR_CACHE_TTL = 60.0
 _SCOPE_CACHE: dict[tuple[Any, int, int, int], tuple[float, Any]] = {}
 _SCOPE_CACHE_TTL = 60.0
 _SCOPE_CACHE_MAX = 256
@@ -16,7 +19,9 @@ _SCOPE_CACHE_MAX = 256
 def invalidate_directory_cache() -> None:
     """Clear the cached directory and scope entries."""
     _DIR_CACHE.clear()
+    _DIR_CACHE_TS.clear()
     _DIR_JSON_CACHE.clear()
+    _DIR_JSON_CACHE_TS.clear()
     _SCOPE_CACHE.clear()
 
 

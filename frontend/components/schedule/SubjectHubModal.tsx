@@ -708,6 +708,8 @@ export function SubjectHubModal({
                                   onLockedClick={handleLockedMeetingClick}
                                   onLinkClick={handleMeetingLinkClick}
                                 />
+                              ) : !hasGroupAccess && !subRoom && (nextOccurrence.lesson.has_protected_link || nextOccurrence.lesson.is_online) ? (
+                                <LockedMeetingBadge size="normal" onClick={handleLockedMeetingClick} />
                               ) : subRoom ? (
                                 <span className="inline-flex items-center gap-1 rounded-lg border border-sys-border bg-sys-bg px-2 py-1 text-xs font-medium text-sys-text-secondary">
                                   <DoorOpenIcon className="w-3 h-3 shrink-0" />

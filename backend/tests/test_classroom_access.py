@@ -75,7 +75,10 @@ async def test_check_classroom_group_access_unauthorized_guest(db_session):
 
 
 @pytest.mark.anyio
-async def test_check_classroom_group_access_authorized_student(db_session):
+async def test_check_classroom_group_access_authorized_student(db_session, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "classroom_legacy_auth", True)
     # Create test credential
     cred = ClassroomCredential(
         group_id=85,
@@ -134,11 +137,11 @@ async def test_check_teacher_access_and_pin(db_session):
     assert await check_classroom_group_access(db_session, group_id=85, request=good_req) is True
     assert await check_classroom_group_access(db_session, group_id=99, request=good_req) is True
 
-    # Valid PIN via query param
+    # Valid PIN via query param must be rejected (header-only policy)
     good_qp = MagicMock()
     good_qp.headers = {}
     good_qp.query_params = {"teacher_pin": settings.teacher_pin}
-    assert await check_teacher_access(db_session, good_qp) is True
+    assert await check_teacher_access(db_session, good_qp) is False
 
 
 @pytest.mark.anyio
@@ -157,14 +160,17 @@ async def test_get_classroom_group_status_hides_tasks_for_guest(db_session):
 
 
 @pytest.mark.anyio
-async def test_bulk_import_remove_and_credential_delete_invalidate_access_cache(db_session):
+async def test_bulk_import_remove_and_credential_delete_invalidate_access_cache(db_session, monkeypatch):
     from sqlalchemy import select
+    from app.config import settings
     from app.routers.classroom.accounts import (
         bulk_import_group_students,
         delete_classroom_credential,
         remove_group_student,
     )
     from app.schemas.classroom import BulkStudentsPayload
+
+    monkeypatch.setattr(settings, "classroom_legacy_auth", True)
 
     email = "fresh.student@kre.dp.ua"
     req_email = MagicMock()

@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from typing import Optional, List
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class TermCourseScheduleBase(BaseModel):
@@ -29,6 +29,12 @@ class AcademicTermBase(BaseModel):
     is_current: bool = False
     status: str = Field(default="ACTIVE")  # ACTIVE, PLANNING, ARCHIVED
 
+    @model_validator(mode="after")
+    def validate_date_order(self):
+        if self.end_date <= self.start_date:
+            raise ValueError("end_date must follow start_date")
+        return self
+
 
 class AcademicTermCreate(AcademicTermBase):
     course_schedules: Optional[List[TermCourseScheduleBase]] = None
@@ -44,6 +50,12 @@ class AcademicTermUpdate(BaseModel):
     is_current: Optional[bool] = None
     status: Optional[str] = None
     course_schedules: Optional[List[TermCourseScheduleBase]] = None
+
+    @model_validator(mode="after")
+    def validate_date_order(self):
+        if self.start_date is not None and self.end_date is not None and self.end_date <= self.start_date:
+            raise ValueError("end_date must follow start_date")
+        return self
 
 
 class AcademicTermResponse(AcademicTermBase):

@@ -14,7 +14,7 @@ import {
   getGroupSpecialtyName,
 } from "@/lib/groupInfo";
 import type { ReferenceRecord } from "@/lib/api";
-import { SITE_URL } from "@/lib/site";
+import { serializeJsonLd, SITE_URL } from "@/lib/site";
 import { fetchDirectoryForSsr } from "@/lib/ssrApi";
 
 export const revalidate = 1800;
@@ -127,7 +127,7 @@ export default async function GroupsDirectoryPage() {
       <main id="main-content" tabIndex={-1} className="vt-main-content pt-6 outline-none">
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
 
         <div className="mx-auto max-w-5xl px-4 sm:px-6 space-y-6">

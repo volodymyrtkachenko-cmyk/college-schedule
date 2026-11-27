@@ -216,7 +216,7 @@ def decrypt_token(cipher_or_plain: Optional[str], override_key: Optional[str] = 
 
 def check_crypto_config() -> None:
     """Log guidance on startup regarding dedicated Classroom encryption key configuration."""
-    if not has_primary_encryption_key() and getattr(settings, "environment", "").lower() == "production":
+    if not has_primary_encryption_key() and getattr(settings, "is_production", False):
         logger.warning(
             "Dedicated CLASSROOM_FERNET_KEY / ENCRYPTION_KEY is not set in production! "
             "Tokens are deriving encryption from %s. Set CLASSROOM_FERNET_KEY in Heroku Config Vars.",

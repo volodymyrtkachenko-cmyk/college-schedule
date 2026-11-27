@@ -97,9 +97,30 @@ async def archive_note(db, row, event, actor_id):
 import re
 
 _AUTO_LINE_RE = re.compile(
-    r"https?://(?:meet\.google\.com|[a-z0-9.-]*zoom\.us)/[^\s<>\"')|]+",
+    r"https?://(?:meet\.google\.com|(?:[a-z0-9-]+\.)*zoom\.us|teams\.microsoft\.com|teams\.live\.com)/[^\s<>\"')|]+",
     re.IGNORECASE,
 )
+
+
+async def delete_or_strip_user_note(db, row, actor_id):
+    """Strip only manual note text when auto-synced [TASK] or meeting links remain; otherwise archive."""
+    preserved_auto = [
+        line.strip()
+        for line in (row.note or "").split("\n")
+        if line.strip() and (
+            line.strip().startswith("[TASK]")
+            or _AUTO_LINE_RE.search(line)
+        )
+    ]
+    if preserved_auto:
+        row.note = "\n".join(preserved_auto)[:10000]
+        row.revision += 1
+        row.updated_by = actor_id
+        row.updated_at = utcnow()
+        invalidate_notes_cache(row.group_id)
+        await snapshot_revision(db, row, "deleted", actor_id)
+    else:
+        await archive_note(db, row, "deleted", actor_id)
 
 
 async def write_note(db, user, group_id, note_date, lesson_number, payload):

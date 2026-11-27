@@ -493,17 +493,43 @@ export function resolveSubjectLessonDetails(
     : ([null, null] as [MeetingInfo | null, MeetingInfo | null]);
 
   const rawRooms = lesson.room
-    ? lesson.room.split(/\s*[,/;]\s*/).map((r) => r.trim()).filter(Boolean)
+    ? lesson.room
+        .replace(/https?:\/\/\S+/gi, "")
+        .replace(/\[🔒[^\]]*\]/gi, "")
+        .split(/\s*[,/;]\s*/)
+        .map((r) => r.replace(/^ауд\.?\s*/i, "").trim())
+        .filter((r) => Boolean(r) && !/^(?:онлайн|online|-|—|–)$/i.test(r))
     : [];
 
-  const cleanRoom = (value?: string | null) =>
-    value ? value.replace(/^ауд\.?\s*/i, "").trim() || null : null;
+  const cleanRoom = (value?: string | null) => {
+    if (!value) return null;
+    const cleaned = value
+      .replace(/https?:\/\/\S+/gi, "")
+      .replace(/\[🔒[^\]]*\]/gi, "")
+      .replace(/^ауд\.?\s*/i, "")
+      .trim();
+    if (!cleaned || /^(?:онлайн|online|-|—|–)$/i.test(cleaned)) return null;
+    return cleaned;
+  };
+
+  const overrideParts = lesson.room_override
+    ? lesson.room_override
+        .replace(/https?:\/\/\S+/gi, "")
+        .replace(/\[🔒[^\]]*\]/gi, "")
+        .split(/\s*[,/;]\s*/)
+        .map((r) => cleanRoom(r))
+        .filter((r): r is string => Boolean(r))
+    : [];
 
   const subgroupRooms: [string | null, string | null] = isDualTeachers
-    ? [
-        cleanRoom(lesson.teacher_room || rawRooms[0]),
-        cleanRoom(lesson.second_teacher_room || rawRooms[1]),
-      ]
+    ? overrideParts.length >= 2
+      ? [overrideParts[0], overrideParts[1]]
+      : overrideParts.length === 1
+      ? [overrideParts[0], overrideParts[0]]
+      : [
+          cleanRoom(lesson.teacher_room) || rawRooms[0] || null,
+          cleanRoom(lesson.second_teacher_room) || rawRooms[1] || (rawRooms.length === 1 && !lesson.teacher_room ? rawRooms[0] : null),
+        ]
     : [null, null];
 
   let primaryMeeting: MeetingInfo | null = null;
@@ -534,7 +560,7 @@ export function resolveSubjectLessonDetails(
       : meetings;
     primaryMeeting = sharedMeetings[0] ?? (isDualTeachers ? null : meetings[0] ?? null);
 
-    if (!(primaryMeeting && hasGroupAccess && !isDualTeachers)) {
+    if (!primaryMeeting && !( !hasGroupAccess && (lesson.has_protected_link || lesson.is_online) )) {
       displayRooms = rawRooms;
     }
   }

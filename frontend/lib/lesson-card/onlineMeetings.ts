@@ -28,24 +28,31 @@ export function getMeetingBtnStyle(
   return "border-indigo-400/60 dark:border-indigo-500/50 bg-indigo-100/80 dark:bg-indigo-500/20 text-indigo-900 dark:text-indigo-200 shadow-xs hover:border-indigo-500 dark:hover:border-indigo-400 hover:text-indigo-950 dark:hover:text-indigo-100 hover:bg-indigo-200/90 dark:hover:bg-indigo-500/30";
 }
 
+function foldUkrStem(val: string): string {
+  return val
+    .toLowerCase()
+    .replace(/['’ʼ`]/g, "")
+    .replace(/є/g, "е")
+    .replace(/ї/g, "і")
+    .replace(/ґ/g, "г");
+}
+
 export function resolveTeacherMeetings(
   meetings: MeetingInfo[],
   teacherNames: string[]
 ): [MeetingInfo | null, MeetingInfo | null] {
   if (meetings.length === 0) return [null, null];
 
-  const s0 = (teacherNames[0] || "").split(/[\s.]+/)[0].toLowerCase();
-  const s1 = (teacherNames[1] || "").split(/[\s.]+/)[0].toLowerCase();
+  const s0 = foldUkrStem((teacherNames[0] || "").split(/[\s.]+/)[0]);
+  const s1 = foldUkrStem((teacherNames[1] || "").split(/[\s.]+/)[0]);
 
   const matchesTeacher = (m: MeetingInfo, s: string, subNum: 1 | 2) => {
     if (m.subgroup === subNum) return true;
     if (!m.label) return false;
-    const l = m.label.toLowerCase();
-    if (s && (l.includes(s) || s.includes(l))) return true;
+    const l = foldUkrStem(m.label);
+    if (s && (l.includes(s) || (l.length >= 4 && s.includes(l)))) return true;
     if (subNum === 1 && (l.includes("1 підгр") || l.includes("1-ша") || l === "1")) return true;
     if (subNum === 2 && (l.includes("2 підгр") || l.includes("2-га") || l === "2")) return true;
-    if (s.includes("токар") && (l.includes("токар") || l.includes("токарев"))) return true;
-    if (s.includes("хочин") && (l.includes("хочин") || l.includes("хочинск"))) return true;
     return false;
   };
 

@@ -5,12 +5,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import httpx
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.time import KYIV_TZ
-from app.database import async_session_factory
+from app.database import async_session_factory, engine
 from app.models import (
     ClassroomCredential,
     ClassroomGroupBinding,
@@ -520,6 +520,40 @@ async def trigger_background_sync_if_needed(
 
 async def sync_all_connected_groups_once(force: bool = False) -> dict:
     """Проходить по всіх підключених групах у classroom_credentials та classroom_group_bindings і оновлює їх розклад."""
+    pg_lock_conn = None
+    if engine.dialect.name == "postgresql":
+        try:
+            pg_lock_conn = await engine.connect()
+            acquired = await pg_lock_conn.scalar(text("SELECT pg_try_advisory_lock(74829104)"))
+            if not acquired:
+                await pg_lock_conn.close()
+                logger.info("Classroom auto-sync: skipped because another dyno holds the advisory lock")
+                return {"checked_groups": 0, "processed": [], "errors": [], "skipped_locked": True}
+        except Exception as lock_exc:
+            if pg_lock_conn is not None:
+                try:
+                    await pg_lock_conn.close()
+                except Exception:
+                    pass
+                pg_lock_conn = None
+            logger.debug("Classroom advisory lock skipped: %s", lock_exc)
+
+    try:
+        return await _run_sync_all_connected_groups_once(force=force)
+    finally:
+        if pg_lock_conn is not None:
+            try:
+                await pg_lock_conn.execute(text("SELECT pg_advisory_unlock(74829104)"))
+                await pg_lock_conn.commit()
+            except Exception:
+                pass
+            try:
+                await pg_lock_conn.close()
+            except Exception:
+                pass
+
+
+async def _run_sync_all_connected_groups_once(force: bool = False) -> dict:
     started_at = datetime.now(timezone.utc)
     synced_groups: list[int] = []
     errors: list[dict[str, Any]] = []

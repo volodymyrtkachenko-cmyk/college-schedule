@@ -5,6 +5,7 @@ import type {
   ScheduleResponse,
   WeekType,
 } from "../api";
+import { formatLessonDetails } from "../format";
 import {
   UKR_DAY_MONTH_SHORT_FMT,
   UKR_MONTH_SHORT_FMT,
@@ -367,8 +368,9 @@ export function formatWeekShareText(params: {
   weekRange: string;
   currentWeekNumber: number | null;
   weekType: string;
+  subgroup?: 1 | 2 | null;
 }): string {
-  const { week, mode, groupId, teacherId, groups, teachers, weekRange, currentWeekNumber, weekType } = params;
+  const { week, mode, groupId, teacherId, groups, teachers, weekRange, currentWeekNumber, weekType, subgroup } = params;
   const groupOrTeacher =
     mode === "student"
       ? groups.find((g) => g.id === groupId)?.name
@@ -409,10 +411,30 @@ export function formatWeekShareText(params: {
       const lessons = [...activeLessons]
         .sort((a, b) => a.lesson_number - b.lesson_number || a.id - b.id)
         .map((l) => {
+          const item = formatLessonDetails(l, mode, {
+            subgroup: subgroup ?? null,
+            currentTeacherId: teacherId,
+          });
           const meta: string[] = [];
-          if (l.room) meta.push(l.room);
+          if (item.roomText) meta.push(item.roomText);
           if (mode === "teacher" && l.group_name) meta.push(`гр. ${l.group_name}`);
-          else if (mode === "student" && l.teacher_name) meta.push(l.teacher_name);
+          else if (mode === "student" && item.secondary) meta.push(item.secondary);
+          if (item.meetings.length > 0) {
+            const m = item.meetings[0];
+            if (m.isProtected || !m.url) {
+              meta.push("🔒 Онлайн");
+            } else {
+              const name =
+                m.platform === "zoom"
+                  ? "Zoom"
+                  : m.platform === "meet"
+                    ? "Meet"
+                    : m.platform === "teams"
+                      ? "Teams"
+                      : "Онлайн";
+              meta.push(`💻 ${name}`);
+            }
+          }
 
           const badge = l.event_type
             ? ` [${l.event_type === "exam" ? "Екзамен" : l.event_type === "credit" ? "Залік" : l.event_type === "consultation" ? "Консультація" : l.event_type === "defense" ? "Захист" : "Подія"}]`

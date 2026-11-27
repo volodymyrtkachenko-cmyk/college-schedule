@@ -6,6 +6,7 @@ import {
   extractClassroomTaskKey,
   isCompletedTaskState,
   isOwnTask,
+  sanitizeHttpUrl,
 } from "../classroomTaskFilter";
 import { KYIV_DATE_FMT } from "../date";
 import {
@@ -84,13 +85,34 @@ export function aggregateClassroomTasks(params: {
   isLinked: boolean;
   submissions: Record<string, PersonalSubmission>;
   personalTeachers: string[];
+  selectedSubgroup?: 1 | 2 | "all" | null;
+  personalSubgroup?: number | null;
 }): FullTaskItem[] {
-  const { mode, week, classroomTasks, isLinked, submissions, personalTeachers } = params;
+  const {
+    mode,
+    week,
+    classroomTasks,
+    isLinked,
+    submissions,
+    personalTeachers,
+    selectedSubgroup,
+    personalSubgroup,
+  } = params;
   if (mode === "teacher") return [];
+
+  const effSubgroup: 1 | 2 | null =
+    selectedSubgroup === 1 || selectedSubgroup === 2
+      ? selectedSubgroup
+      : selectedSubgroup === "all"
+      ? null
+      : personalSubgroup === 1 || personalSubgroup === 2
+      ? personalSubgroup
+      : null;
 
   const tasks: FullTaskItem[] = [];
   const seenUrls = new Set<string>();
   const boundUrls = new Set<string>();
+  const dualTeachersBySubject = new Map<string, string[]>();
 
   const globalTeacherPool: Array<string | null | undefined> = [
     ...(personalTeachers || []),
@@ -104,15 +126,35 @@ export function aggregateClassroomTasks(params: {
     for (const d of week) {
       if (!d.lessons) continue;
       for (const l of d.lessons) {
+        const cleanSubjKey = normalizeSubjectName(l.subject_name || l.subject || "").toLowerCase();
+        const lTeachers = [l.teacher_name, l.teacher]
+          .filter(Boolean)
+          .flatMap((v) => String(v).split(/\s*[,/]\s*/).map((s) => s.trim()).filter(Boolean));
+        if (cleanSubjKey && lTeachers.length >= 2 && !dualTeachersBySubject.has(cleanSubjKey)) {
+          dualTeachersBySubject.set(cleanSubjKey, lTeachers.slice(0, 2));
+        }
+
         const extracted = extractClassroomTasks(l.note);
         for (const t of extracted) {
-          if (!t.url) continue;
-          boundUrls.add(t.url);
-          if (!isOwnTask(isLinked, submissions, t.url, t.teacher || l.teacher_name, personalTeachers, t.title)) {
+          const safeUrl = sanitizeHttpUrl(t.url);
+          if (!safeUrl) continue;
+          boundUrls.add(safeUrl);
+          if (
+            !isOwnTask(
+              isLinked,
+              submissions,
+              safeUrl,
+              t.teacher || (lTeachers.length === 1 ? lTeachers[0] : null),
+              personalTeachers,
+              t.title,
+              effSubgroup,
+              lTeachers.length >= 2 ? lTeachers.slice(0, 2) : undefined
+            )
+          ) {
             continue;
           }
-          if (!seenUrls.has(t.url)) {
-            seenUrls.add(t.url);
+          if (!seenUrls.has(safeUrl)) {
+            seenUrls.add(safeUrl);
 
             const key = extractClassroomTaskKey(t.url);
             const matchedTask = classroomTasks?.find(
@@ -200,9 +242,22 @@ export function aggregateClassroomTasks(params: {
 
   if (classroomTasks && classroomTasks.length > 0) {
     for (const ct of classroomTasks) {
-      const url = ct.alternate_link || ct.url;
+      const url = sanitizeHttpUrl(ct.alternate_link || ct.url);
       if (!url || seenUrls.has(url)) continue;
-      if (!isOwnTask(isLinked, submissions, url, ct.teacher, personalTeachers, ct.title)) {
+      const subjKey = normalizeSubjectName(ct.subject || ct.course_name || "").toLowerCase();
+      const subjDualTeachers = subjKey ? dualTeachersBySubject.get(subjKey) : undefined;
+      if (
+        !isOwnTask(
+          isLinked,
+          submissions,
+          url,
+          ct.teacher,
+          personalTeachers,
+          ct.title,
+          effSubgroup,
+          subjDualTeachers
+        )
+      ) {
         continue;
       }
       seenUrls.add(url);

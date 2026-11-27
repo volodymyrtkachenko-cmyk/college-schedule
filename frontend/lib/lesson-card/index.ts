@@ -36,3 +36,9 @@ export {
 } from "./onlineMeetings";
 
 export { groupDualTeacherTasks } from "./dualTeacherTasks";
+export {
+  stripRoomNoise,
+  cleanSingleRoom,
+  splitRoomTokens,
+  resolveSubgroupRooms,
+} from "./roomResolution";

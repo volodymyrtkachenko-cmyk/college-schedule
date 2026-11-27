@@ -382,7 +382,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
               <path d="M5 12l5 5l10 -10" />
             </svg>
-            <span>Код доступу Zoom (dfkr) скопійовано!</span>
+            <span>Код доступу Zoom скопійовано!</span>
           </div>
         </div>
       )}

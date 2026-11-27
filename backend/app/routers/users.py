@@ -101,8 +101,12 @@ async def update_user(user_id: int, payload: UserUpdate, db: AsyncSession = Depe
         user.password_hash = await hash_password_async(payload.password)
         user.session_version = getattr(user, "session_version", 1) + 1
     if payload.role is not None:
+        if payload.role != user.role:
+            user.session_version = getattr(user, "session_version", 1) + 1
         user.role = payload.role
     if payload.is_active is not None:
+        if payload.is_active is False and user.is_active:
+            user.session_version = getattr(user, "session_version", 1) + 1
         user.is_active = payload.is_active
         
     target_role = payload.role if payload.role is not None else user.role

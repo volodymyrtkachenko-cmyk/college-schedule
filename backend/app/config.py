@@ -28,7 +28,9 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     classroom_fernet_key: str = ""
     classroom_fernet_old_keys: str = ""
-    classroom_legacy_auth: bool = True
+    classroom_legacy_auth: bool = False
+    classroom_allowed_domains: str = "kre.dp.ua"
+    allow_db_migration_endpoint: bool = False
     teacher_pin: str = "dfkr2026"
     admin_password: str | None = None
     wipe_secret: str | None = None
@@ -53,11 +55,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secret(self) -> 'Settings':
-        if self.environment.lower() == "production":
+        if self.is_production:
             if not self.jwt_secret_key or self.jwt_secret_key in (DEFAULT_DEV_JWT_SECRET, "change-me"):
                 raise ValueError("JWT_SECRET_KEY must be overridden in production!")
             if self.admin_password == "admin123":
                 raise ValueError("Default ADMIN_PASSWORD 'admin123' is forbidden in production!")
+            if not self.teacher_pin.strip() or self.teacher_pin.strip() == "dfkr2026":
+                raise ValueError("Default TEACHER_PIN 'dfkr2026' must be overridden in production!")
         return self
 
     @property
@@ -67,7 +71,11 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         origins = [origin.strip() for origin in self.backend_cors_origins.split(",") if origin.strip() and origin.strip() != "*"]
-        core_origins = ["https://rozklad-dfkr.pp.ua", "https://www.rozklad-dfkr.pp.ua", "https://college-schedule-flame.vercel.app", "http://localhost:3000"]
+        if self.is_production:
+            origins = [o for o in origins if o not in ("http://localhost:3000", "https://college-schedule-flame.vercel.app")]
+        core_origins = ["https://rozklad-dfkr.pp.ua", "https://www.rozklad-dfkr.pp.ua"]
+        if not self.is_production:
+            core_origins.append("http://localhost:3000")
         for o in core_origins:
             if o not in origins:
                 origins.append(o)

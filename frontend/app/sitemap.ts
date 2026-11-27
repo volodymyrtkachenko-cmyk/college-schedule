@@ -4,13 +4,13 @@ import { SITE_URL } from "../lib/site";
 import { toTeacherSlug } from "../lib/slug";
 import { fetchDirectoryForSsr } from "../lib/ssrApi";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = SITE_URL.replace(/\/+$/, "");
   const todayIso = formatKyivDateIso();
 
-  const { groups, teachers } = await fetchDirectoryForSsr(0);
+  const { groups, teachers } = await fetchDirectoryForSsr(3600);
 
   const staticRoutes: MetadataRoute.Sitemap = [
     {

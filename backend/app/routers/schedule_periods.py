@@ -6,10 +6,12 @@ from sqlalchemy.orm import selectinload
 from app.core.security import require_roles
 from app.database import get_db
 from app.models import (
+    AcademicTerm,
     Group,
     Schedule,
     SchedulePeriod,
     SchedulePeriodSlot,
+    ScheduleVersion,
     Subject,
     Teacher,
     TeacherConstraint,
@@ -122,18 +124,36 @@ async def _validate_conflicts(
                 detail=f"Період практики «{period.name}» уже охоплює одну з вибраних груп у ці дати",
             )
 
+    overlapping_version_ids = (
+        await db.scalars(
+            select(ScheduleVersion.id).where(
+                ScheduleVersion.is_active.is_(True),
+                ScheduleVersion.valid_from <= payload.end_date,
+                ScheduleVersion.valid_until >= payload.start_date,
+            )
+        )
+    ).all()
+    active_term_id = await db.scalar(
+        select(AcademicTerm.id).where(AcademicTerm.is_current.is_(True)).limit(1)
+    )
+
     for index, slot in enumerate(payload.slots):
         moving_teachers = {slot.teacher_id}
         if slot.second_teacher_id:
             moving_teachers.add(slot.second_teacher_id)
 
+        constraint_conds = [
+            TeacherConstraint.teacher_id.in_(moving_teachers),
+            TeacherConstraint.day_of_week == slot.day_of_week,
+            TeacherConstraint.lesson_number == slot.lesson_number,
+            TeacherConstraint.is_hard_constraint.is_(True),
+        ]
+        if active_term_id is not None:
+            constraint_conds.append(
+                or_(TeacherConstraint.term_id == active_term_id, TeacherConstraint.term_id.is_(None))
+            )
         unavailable = await db.scalar(
-            select(TeacherConstraint.id).where(
-                TeacherConstraint.teacher_id.in_(moving_teachers),
-                TeacherConstraint.day_of_week == slot.day_of_week,
-                TeacherConstraint.lesson_number == slot.lesson_number,
-                TeacherConstraint.is_hard_constraint.is_(True),
-            ).limit(1)
+            select(TeacherConstraint.id).where(*constraint_conds).limit(1)
         )
         if unavailable is not None:
             raise HTTPException(
@@ -160,8 +180,14 @@ async def _validate_conflicts(
                         detail=f"Викладач уже призначений на заняття періоду «{period.name}» у цей час",
                     )
 
+        version_filter = (
+            or_(Schedule.version_id.in_(overlapping_version_ids), Schedule.version_id.is_(None))
+            if overlapping_version_ids
+            else Schedule.version_id.is_(None)
+        )
         regular_query = select(Schedule).where(
             Schedule.is_active.is_(True),
+            version_filter,
             Schedule.day_of_week == slot.day_of_week,
             Schedule.lesson_number == slot.lesson_number,
             Schedule.group_id.not_in(group_ids),

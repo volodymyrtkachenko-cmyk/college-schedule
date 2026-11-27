@@ -400,7 +400,8 @@ export async function generateScheduleCardBlob(
   scheduleMode: "student" | "teacher" | "admin",
   ownerLabel?: string,
   weekNumber?: number | null,
-  theme?: "light" | "dark"
+  theme?: "light" | "dark",
+  options?: { subgroup?: 1 | 2 | null; currentTeacherId?: number | null }
 ): Promise<Blob> {
   const effectiveTheme = resolveTheme(theme);
   const p = getThemePalette(effectiveTheme);
@@ -594,7 +595,7 @@ export async function generateScheduleCardBlob(
   } else {
     for (const lesson of lessons) {
       const cardW = width - padding * 2;
-      const item = formatLessonDetails(lesson, scheduleMode);
+      const item = formatLessonDetails(lesson, scheduleMode, options);
 
       drawRoundedRect(ctx, padding, currentY, cardW, cardHeight, 14);
       ctx.fillStyle = item.isCancelled
@@ -810,9 +811,10 @@ export async function shareScheduleAsImage(
   scheduleMode: "student" | "teacher" | "admin",
   ownerLabel?: string,
   weekNumber?: number | null,
-  theme?: "light" | "dark"
+  theme?: "light" | "dark",
+  options?: { subgroup?: 1 | 2 | null; currentTeacherId?: number | null }
 ): Promise<"copied" | "shared" | "downloaded"> {
-  const blob = await generateScheduleCardBlob(schedule, scheduleMode, ownerLabel, weekNumber, theme);
+  const blob = await generateScheduleCardBlob(schedule, scheduleMode, ownerLabel, weekNumber, theme, options);
   return deliverImageBlob(blob, `schedule-${schedule.date}.png`, ownerLabel);
 }
 
@@ -822,7 +824,8 @@ export async function generateWeekScheduleCardBlob(
   ownerLabel?: string,
   weekRangeLabel?: string,
   weekNumber?: number | null,
-  theme?: "light" | "dark"
+  theme?: "light" | "dark",
+  options?: { subgroup?: 1 | 2 | null; currentTeacherId?: number | null }
 ): Promise<Blob> {
   const effectiveTheme = resolveTheme(theme);
   const p = getThemePalette(effectiveTheme);
@@ -1109,7 +1112,7 @@ export async function generateWeekScheduleCardBlob(
 
       const lesson = slotLessons[0];
       const extraSplitCount = slotLessons.length - 1;
-      const item = formatLessonDetails(lesson, scheduleMode);
+      const item = formatLessonDetails(lesson, scheduleMode, options);
 
       drawRoundedRect(ctx, colX, slotY, colW, cardHeight, 14);
       ctx.fillStyle = item.isCancelled
@@ -1326,7 +1329,8 @@ export async function shareWeekScheduleAsImage(
   ownerLabel?: string,
   weekRangeLabel?: string,
   weekNumber?: number | null,
-  theme?: "light" | "dark"
+  theme?: "light" | "dark",
+  options?: { subgroup?: 1 | 2 | null; currentTeacherId?: number | null }
 ): Promise<"copied" | "shared" | "downloaded"> {
   const blob = await generateWeekScheduleCardBlob(
     week,
@@ -1334,7 +1338,8 @@ export async function shareWeekScheduleAsImage(
     ownerLabel,
     weekRangeLabel,
     weekNumber,
-    theme
+    theme,
+    options
   );
   const startIso = week[0]?.date || "week";
   return deliverImageBlob(blob, `schedule-week-${startIso}.png`, ownerLabel);

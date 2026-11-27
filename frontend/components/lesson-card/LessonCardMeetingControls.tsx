@@ -170,7 +170,7 @@ export function MeetingActionBadge({
   onLinkClick: (e: React.MouseEvent<HTMLAnchorElement>, m: MeetingInfo) => void;
 }) {
   const cfg = MEETING_BADGE_CONFIG[variant];
-  const isLocked = !hasGroupAccess || (variant === "dual-week" || variant === "week" ? meeting.isProtected : false);
+  const isLocked = !hasGroupAccess || Boolean(meeting.isProtected) || !meeting.url;
 
   if (isLocked) {
     return (

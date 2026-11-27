@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 import jwt
@@ -109,13 +110,27 @@ async def login(request: Request, payload: LoginRequest, response: Response, db:
     )
 
 
+def _verify_csrf_origin(request: Request) -> None:
+    if not settings.is_production:
+        return
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        if origin not in settings.cors_origins and not re.fullmatch(
+            r"https://(www\.)?rozklad-dfkr\.pp\.ua", origin
+        ):
+            raise HTTPException(status_code=403, detail="Недозволене джерело запиту")
+
+
 @router.post("/refresh", response_model=TokenResponse)
+@limiter.limit("20/minute")
 async def refresh(
+    request: Request,
     response: Response,
     payload: RefreshRequest | None = None,
     refresh_cookie: str | None = Cookie(default=None, alias=settings.auth_cookie_name),
     db: AsyncSession = Depends(get_db),
 ):
+    _verify_csrf_origin(request)
     try:
         candidates: list[str] = []
         if payload and payload.refresh_token:
@@ -250,35 +265,38 @@ async def me(user: User = Depends(get_current_user), db: AsyncSession = Depends(
 
 @router.post("/logout")
 async def logout(
+    request: Request,
     response: Response,
     payload: RefreshRequest | None = None,
     refresh_cookie: str | None = Cookie(default=None, alias=settings.auth_cookie_name),
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
 ):
-    token_candidate: str | None = None
-    token_type = "refresh"
+    _verify_csrf_origin(request)
+    token_candidates: list[tuple[str, str]] = []
     if payload and payload.refresh_token:
-        token_candidate = payload.refresh_token
-    elif refresh_cookie:
-        token_candidate = refresh_cookie
-    elif isinstance(credentials, HTTPAuthorizationCredentials) and credentials.credentials:
-        token_candidate = credentials.credentials
-        token_type = "access"
+        token_candidates.append((payload.refresh_token, "refresh"))
+    if refresh_cookie and refresh_cookie != (payload.refresh_token if payload else None):
+        token_candidates.append((refresh_cookie, "refresh"))
+    if isinstance(credentials, HTTPAuthorizationCredentials) and credentials.credentials:
+        token_candidates.append((credentials.credentials, "access"))
 
-    claims = None
-    if token_candidate:
+    jtis_to_block: list[str] = []
+    for token_candidate, token_type in token_candidates:
         try:
             claims = decode_token(token_candidate, token_type)
         except HTTPException as exc:
             if exc.status_code != 401:
                 raise
             # An invalid/expired cookie or token can be removed without a DB write.
-
-    if claims is not None:
+            continue
         jti = claims.get("jti")
         if not isinstance(jti, str) or not jti:
             raise HTTPException(401, "Некоректний токен")
+        if jti not in jtis_to_block:
+            jtis_to_block.append(jti)
+
+    if jtis_to_block:
         try:
             dialect = db.get_bind().dialect.name
             if dialect == "postgresql":
@@ -287,7 +305,7 @@ async def logout(
                 from sqlalchemy.dialects.sqlite import insert
             else:
                 raise RuntimeError("Unsupported auth database")
-            statement = insert(TokenBlocklist).values(jti=jti)
+            statement = insert(TokenBlocklist).values([{"jti": j} for j in jtis_to_block])
             await db.execute(statement.on_conflict_do_nothing(index_elements=["jti"]))
             await db.commit()
         except Exception:

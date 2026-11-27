@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { sanitizeHttpUrl } from "./classroomTaskFilter";
 import { FullTaskItem } from "../components/MobileTasksView";
 import {
   normalizeSubjectName,
@@ -445,7 +446,7 @@ export function useGradesSummary(tasks: FullTaskItem[], groupId?: number | null)
             item.task.created_at ||
             item.task.dueDateIso ||
             null,
-          url: item.task.url,
+          url: sanitizeHttpUrl(item.task.url),
         };
 
         gradesList.push(gradeItem);

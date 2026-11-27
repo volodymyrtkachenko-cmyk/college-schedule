@@ -3,6 +3,7 @@ import { BACKEND_API_URL, PROD_API_URL } from "./site";
 
 const PRIMARY_API_URL = BACKEND_API_URL;
 const SSR_TIMEOUT_MS = 5000;
+let primaryUnreachableUntil = 0;
 
 export async function fetchSsrJson<T>(
   path: string,
@@ -28,21 +29,33 @@ export async function fetchSsrJson<T>(
     }
   };
 
-  const tryFetchWithRetry = async (baseUrl: string): Promise<T | null> => {
+  const tryFetchWithRetry = async (baseUrl: string): Promise<{ data: T | null; timedOut: boolean }> => {
     const first = await fetchOnce(baseUrl);
-    if (first.ok) return first.data;
+    if (first.ok) return { data: first.data, timedOut: false };
     // Повторюємо лише при миттєвому 5xx (напр. прокидання dyno), не подвоюючи 5-секундний таймаут мертвого хоста
     if (first.status >= 500) {
       const second = await fetchOnce(baseUrl);
-      if (second.ok) return second.data;
+      if (second.ok) return { data: second.data, timedOut: false };
+      return { data: null, timedOut: second.status === 0 };
     }
-    return null;
+    return { data: null, timedOut: first.status === 0 };
   };
 
-  let data = await tryFetchWithRetry(PRIMARY_API_URL);
+  const canTryPrimary =
+    PRIMARY_API_URL === PROD_API_URL || Date.now() >= primaryUnreachableUntil;
+
+  let data: T | null = null;
+  if (canTryPrimary) {
+    const primaryRes = await tryFetchWithRetry(PRIMARY_API_URL);
+    data = primaryRes.data;
+    if (!data && primaryRes.timedOut && PRIMARY_API_URL !== PROD_API_URL) {
+      primaryUnreachableUntil = Date.now() + 60_000;
+    }
+  }
 
   if (!data && PRIMARY_API_URL !== PROD_API_URL) {
-    data = await tryFetchWithRetry(PROD_API_URL);
+    const fallbackRes = await tryFetchWithRetry(PROD_API_URL);
+    data = fallbackRes.data;
   }
 
   return data;

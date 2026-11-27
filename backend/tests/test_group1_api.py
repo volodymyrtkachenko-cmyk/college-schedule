@@ -73,10 +73,11 @@ async def test_logout_db_failure_is_not_success():
     db = AsyncMock()
     db.get_bind = lambda: type('Bind',(),{'dialect':type('Dialect',(),{'name':'postgresql'})()})()
     db.execute.side_effect = RuntimeError('simulated DB error')
+    from types import SimpleNamespace
     from fastapi import Response
     response = Response()
     with pytest.raises(HTTPException) as exc:
-        await auth.logout(response=response,refresh_cookie=token,db=db)
+        await auth.logout(request=SimpleNamespace(headers={}), response=response, refresh_cookie=token, db=db)
     assert exc.value.status_code == 503
     db.rollback.assert_awaited_once()
     assert 'set-cookie' not in response.headers

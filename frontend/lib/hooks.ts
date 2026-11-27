@@ -7,6 +7,7 @@ import {
   invalidateEtagCache,
   invalidateGroupStatusCache,
 } from "./api";
+import { purgePrivateClientCaches } from "./api/authStorage";
 import { useAuth } from "./auth";
 import {
   addDaysToCalendarIso,
@@ -64,16 +65,8 @@ const memoryCache = new Map<
 const CACHE_TTL = 1000 * 60 * 5; // 5 хвилин без зайвих фонових запитів
 
 export function clearScheduleLocalStorageCache() {
-  if (typeof window === "undefined") return;
-  try {
-    for (let index = 0; index < window.localStorage.length; index++) {
-      const key = window.localStorage.key(index);
-      if (key?.startsWith("schedule:today:") || key?.startsWith("schedule:week:")) {
-        window.localStorage.removeItem(key);
-        index--;
-      }
-    }
-  } catch {}
+  memoryCache.clear();
+  purgePrivateClientCaches();
 }
 
 /**
@@ -234,11 +227,13 @@ function getScheduleAuthSignature(
     const email = window.localStorage.getItem("schedule:classroom_linked_email") || "";
     const linkedGid = window.localStorage.getItem("schedule:classroom_linked_group_id") || "";
     const pin = window.localStorage.getItem("college_schedule_teacher_pin") ? "pin" : "";
+    const adminSess = window.localStorage.getItem("schedule:has_admin_session") ? "adm" : "";
     const hasAuth = Boolean(
-      (mode === "teacher" && pin) ||
+      adminSess ||
+        (mode === "teacher" && pin) ||
         (mode === "student" && (uid || email) && (!linkedGid || Number(linkedGid) === groupId))
     );
-    return hasAuth ? `auth:${uid}:${email}:${linkedGid}:${pin}` : "guest";
+    return hasAuth ? `auth:${uid}:${email}:${linkedGid}:${pin}:${adminSess}` : "guest";
   } catch {
     return "guest";
   }
@@ -271,7 +266,8 @@ function findFallbackScheduleFromStorage(params: {
 }): Extract<CachedWeekSnapshot, { kind: "fallback" }> | null {
   const { targetKey, dateKey, cancelSuffix, storageTier, includeCancelled } = params;
   try {
-    for (const tier of [storageTier, ":auth", ":guest"]) {
+    const tiers = storageTier === ":auth" ? [":auth", ":guest"] : [":guest"];
+    for (const tier of tiers) {
       const exactRaw = window.localStorage.getItem(
         `schedule:week:${targetKey}:${dateKey}${cancelSuffix}${tier}`
       );
@@ -297,6 +293,7 @@ function findFallbackScheduleFromStorage(params: {
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i);
       if (!k || !k.startsWith(prefix)) continue;
+      if (storageTier === ":guest" && k.endsWith(":auth")) continue;
       const isAllKey = k.includes(":all:");
       if (Boolean(includeCancelled) !== isAllKey) continue;
       const m = k.match(/:(\d{4}-\d{2}-\d{2})(?::|$)/);

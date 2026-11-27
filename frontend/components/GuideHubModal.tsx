@@ -503,7 +503,7 @@ export function GuideHubModal({
               const isCurrent = idx === safeIdx;
               const isConfigured =
                 role === "student"
-                  ? (idx === 1 && settings.defaultSubgroup !== "all") || (idx === 2 && isLinked)
+                  ? (idx === 1 && (settings.defaultSubgroup === 1 || settings.defaultSubgroup === 2)) || (idx === 2 && isLinked)
                   : false;
               return (
                 <button

@@ -32,6 +32,7 @@ import {
   parseMinutes,
   parseTaskDeadline,
   pluralDays,
+  resolveSubgroupRooms,
   resolveTeacherMeetings,
   sortTasksByDeadline,
   subscribeKyivNow,
@@ -337,7 +338,7 @@ export const LessonCard = memo(function LessonCard({
     const active: ClassroomTaskItem[] = [];
     const done: ClassroomTaskItem[] = [];
     for (const t of sorted) {
-      if (!isOwnTask(isLinked, submissions, t.url, t.teacher, personalTeachers, t.title, effectiveSubgroup)) {
+      if (!isOwnTask(isLinked, submissions, t.url, t.teacher, personalTeachers, t.title, effectiveSubgroup, isDualTeachers ? [secondaryItems[0]?.name || "", secondaryItems[1]?.name || ""] : undefined)) {
         continue;
       }
       if (isLinked) {
@@ -402,12 +403,9 @@ export const LessonCard = memo(function LessonCard({
 
   const teacherSpecificRoom = useMemo(() => {
     if (!isTeacherView || !hasMultipleTeachers || activeTeacherIdx === null) return null;
-    const r =
-      activeTeacherIdx === 1
-        ? lesson.second_teacher_room || (rawRooms.length > 1 ? rawRooms[1] : null)
-        : lesson.teacher_room || (rawRooms.length > 0 ? rawRooms[0] : null);
-    return r ? r.replace(/^ауд\.?\s*/i, "") : null;
-  }, [isTeacherView, hasMultipleTeachers, activeTeacherIdx, lesson.second_teacher_room, lesson.teacher_room, rawRooms]);
+    const [r1, r2] = resolveSubgroupRooms(lesson, true);
+    return activeTeacherIdx === 1 ? r2 : r1;
+  }, [isTeacherView, hasMultipleTeachers, activeTeacherIdx, lesson]);
 
   const teacherSpecificMeeting = useMemo(() => {
     if (!isTeacherView || !hasMultipleTeachers || activeTeacherIdx === null) return null;
@@ -443,12 +441,9 @@ export const LessonCard = memo(function LessonCard({
 
   const singleSubgroupRoom = useMemo(() => {
     if (singleSubgroupIdx === null) return null;
-    const r =
-      singleSubgroupIdx === 0
-        ? lesson.teacher_room || (rawRooms.length > 0 ? rawRooms[0] : null)
-        : lesson.second_teacher_room || (rawRooms.length > 1 ? rawRooms[1] : null);
-    return r ? r.replace(/^ауд\.?\s*/i, "") : null;
-  }, [singleSubgroupIdx, lesson.teacher_room, lesson.second_teacher_room, rawRooms]);
+    const [r1, r2] = resolveSubgroupRooms(lesson, true);
+    return singleSubgroupIdx === 1 ? r2 : r1;
+  }, [singleSubgroupIdx, lesson]);
 
   const row3Meetings = useMemo(() => {
     if (!isDualTeachers) return meetings;
@@ -463,14 +458,27 @@ export const LessonCard = memo(function LessonCard({
   const displayRooms = useMemo(() => {
     if (isTeacherSubgroupShown) {
       if (!teacherSpecificRoom || teacherSpecificMeeting) return [];
+      if (!hasGroupAccess && (lesson.has_protected_link || lesson.is_online)) return [];
       return [teacherSpecificRoom];
     }
     if (isSingleSubgroupShown) {
       if (!singleSubgroupRoom || singleSubgroupMeeting) return [];
+      if (!hasGroupAccess && (lesson.has_protected_link || lesson.is_online)) return [];
       return [singleSubgroupRoom];
     }
     return rooms;
-  }, [isTeacherSubgroupShown, teacherSpecificRoom, teacherSpecificMeeting, isSingleSubgroupShown, singleSubgroupRoom, singleSubgroupMeeting, rooms]);
+  }, [
+    isTeacherSubgroupShown,
+    teacherSpecificRoom,
+    teacherSpecificMeeting,
+    isSingleSubgroupShown,
+    singleSubgroupRoom,
+    singleSubgroupMeeting,
+    hasGroupAccess,
+    lesson.has_protected_link,
+    lesson.is_online,
+    rooms,
+  ]);
 
   const roomsLabel = useMemo(() => formatRoomsList(displayRooms), [displayRooms]);
   const effectiveHasMobileMeeting = hasMobileMeeting || (!hasGroupAccess && Boolean(lesson.has_protected_link || (lesson.is_online && displayRooms.length === 0)));
@@ -731,7 +739,7 @@ export const LessonCard = memo(function LessonCard({
                 completedTasksCount={completedTasks.length}
                 groupedCompletedTasks={groupedCompletedTasks}
                 submissions={submissions}
-                isDualTeachers={isDualTeachers}
+                isDualTeachers={isDualTeachers && !isSingleSubgroupShown}
                 isLinked={isLinked}
                 isHwOpen={isHwOpen}
                 onToggleHw={toggleHw}
@@ -753,7 +761,7 @@ export const LessonCard = memo(function LessonCard({
       {/* Mobile Day Mode (< sm) */}
       {isDay && showMobile && (
         <div className="flex sm:hidden flex-col gap-2 w-full">
-          {(!hideTimeColumn || canEdit || isLive || lesson.is_cancelled || eventBadge || lesson.is_replacement || (isTemplateMode && lesson.week_type !== "both") || (!hasBothRoomAndMeet && !isDualTeachers && (rooms.length > 0 || effectiveHasMeeting))) && (
+          {(!hideTimeColumn || canEdit || isLive || lesson.is_cancelled || eventBadge || lesson.is_replacement || (isTemplateMode && lesson.week_type !== "both") || (!hasBothRoomAndMeet && (!isDualTeachers || isSingleSubgroupShown) && (displayRooms.length > 0 || effectiveHasMobileMeeting))) && (
             <div className="flex flex-wrap items-center justify-between gap-2 w-full min-h-[34px]">
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 {!hideTimeColumn && (
@@ -769,7 +777,7 @@ export const LessonCard = memo(function LessonCard({
                 )}
                 <TemplateWeekBadge isTemplateMode={isTemplateMode} weekType={lesson.week_type} />
                 <LessonStatusBadge lesson={lesson} eventBadge={eventBadge} compact />
-                {canEdit && !isDualTeachers && rooms.length > 0 && (
+                {canEdit && (!isDualTeachers || isSingleSubgroupShown) && displayRooms.length > 0 && (
                   <span className="ui-mono-slot inline-flex h-6 px-2 items-center rounded-md border border-sys-border bg-sys-bg text-sys-text-secondary font-medium text-xs whitespace-nowrap">
                     {roomsLabel}
                   </span>
@@ -948,11 +956,21 @@ export const LessonCard = memo(function LessonCard({
                     meeting={m}
                     variant="week"
                     hasGroupAccess={hasGroupAccess}
-                    isLiveOrSoon={isLive && isMeetingLiveOrSoon}
+                    isLiveOrSoon={isMeetingLiveOrSoon}
                     onLockedClick={handleLockedMeetingClick}
                     onLinkClick={handleMeetingLinkClick}
                   />
                 ))}
+                {weekGridMeetings.length === 0 &&
+                  (!isDualTeachers || isSingleSubgroupShown) &&
+                  !hasGroupAccess &&
+                  (lesson.has_protected_link || (lesson.is_online && displayRooms.length === 0)) && (
+                    <LockedMeetingBadge
+                      platform={meetings[0]?.platform}
+                      size="tiny"
+                      onClick={handleLockedMeetingClick}
+                    />
+                  )}
 
                 {showHw && (
                   <WeekTasksTrigger

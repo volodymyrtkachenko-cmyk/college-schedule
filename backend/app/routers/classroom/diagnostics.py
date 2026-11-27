@@ -6,11 +6,12 @@ import time as _time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.rate_limit import limiter
 from app.core.security import require_roles
 from app.database import get_db
 from app.models import (
@@ -39,7 +40,9 @@ router = APIRouter()
 
 
 @router.post("/clear-all-data")
+@limiter.limit("5/minute")
 async def clear_all_classroom_data(
+    request: Request,
     group_id: Optional[int] = None,
     wipe_secret: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
@@ -118,7 +121,11 @@ async def get_classroom_group_status(
     group_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    response: Response = None,  # type: ignore[assignment]
 ):
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Vary"] = "Origin, Accept-Encoding, X-Classroom-Session, X-Classroom-User-Id, X-Classroom-Email, X-Teacher-Pin, Authorization"
     from app.services.classroom_access import check_classroom_group_access
     has_access = await check_classroom_group_access(db, group_id, request)
 

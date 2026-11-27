@@ -2,11 +2,12 @@ import hmac
 import os
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.rate_limit import limiter
 from app.core.security import bearer_scheme, get_current_user
 from app.database import get_db
 from app.schemas.classroom import (
@@ -21,7 +22,9 @@ router = APIRouter()
 
 
 @router.post("/sync")
+@limiter.limit("20/minute")
 async def sync_from_classroom(
+    request: Request,
     payload: ClassroomSyncRequest,
     x_classroom_session: Optional[str] = Header(None, alias="X-Classroom-Session"),
     db: AsyncSession = Depends(get_db),
@@ -32,7 +35,9 @@ async def sync_from_classroom(
 
 
 @router.post("/disconnect")
+@limiter.limit("20/minute")
 async def disconnect_classroom_account(
+    request: Request,
     payload: ClassroomDisconnectRequest,
     x_classroom_session: Optional[str] = Header(None, alias="X-Classroom-Session"),
     db: AsyncSession = Depends(get_db),
@@ -47,7 +52,9 @@ async def disconnect_classroom_account(
 
 
 @router.post("/user-submissions")
+@limiter.limit("30/minute")
 async def get_user_submissions_post(
+    request: Request,
     payload: Optional[ClassroomUserSubmissionsRequest] = None,
     x_classroom_user_id: Optional[str] = Header(None, alias="X-Classroom-User-Id"),
     x_classroom_email: Optional[str] = Header(None, alias="X-Classroom-Email"),
@@ -72,7 +79,9 @@ async def get_user_submissions_post(
 
 
 @router.get("/user-submissions")
+@limiter.limit("30/minute")
 async def get_user_submissions_get(
+    request: Request,
     group_id: Optional[int] = Query(None),
     google_user_id: Optional[str] = Query(None),
     email: Optional[str] = Query(None),

@@ -7,6 +7,7 @@ import {
   getMondayCalendarIso,
   parseCalendarDateIso,
 } from "./calendarDate";
+import { resolveSubgroupRooms, stripRoomNoise } from "./lesson-card/roomResolution";
 
 export { getMondayOf };
 
@@ -204,16 +205,6 @@ export function extractOnlineMeetings(
     .map((t) => t.trim())
     .filter(Boolean);
 
-  const isLegacy85ForeignLang = Boolean(
-    (subjectName && /іноземн|англ/i.test(subjectName)) &&
-    (teacherName && /токарєв|хочинськ/i.test(teacherName))
-  );
-
-  const isElectronics = Boolean(
-    (subjectName && /електронік/i.test(subjectName)) ||
-    (teacherName && /філімончук/i.test(teacherName))
-  );
-
   const sources: Array<{ text: string; defaultLabel?: string; subgroup?: 1 | 2 }> = [];
   if (teacherRoom) {
     sources.push({
@@ -262,7 +253,7 @@ export function extractOnlineMeetings(
         if (idMatch) {
           const cleanId = idMatch[1].replace(/[\s\-\u00a0]/g, "");
           const passMatch = line.match(ZOOM_PASS_RE) || srcPassMatch || globalPassMatch;
-          const rawPass = passMatch ? passMatch[1].trim() : (isElectronics ? "dfkr" : null);
+          const rawPass = passMatch ? passMatch[1].trim() : null;
           const zoomUrl = `https://zoom.us/j/${cleanId}${rawPass ? `?pwd=${encodeURIComponent(rawPass)}` : ""}`;
           manualMeeting = { url: zoomUrl, isMeet: false, isZoom: true, isTeams: false, rawPass };
         } else if (meetMatch) {
@@ -293,14 +284,11 @@ export function extractOnlineMeetings(
           // Визначаємо зрозумілий людині passcode:
           // 1. Пріоритет: явний код доступу з тексту (<= 20 символів)
           // 2. Інакше якщо в URL параметр pwd короткий (<= 18 символів), а не довгий 32-значний хеш
-          // 3. Інакше для «Електроніки» (Філімончук) дефолтний пароль 'dfkr'
           let humanPasscode: string | null = null;
           if (textPass && textPass.length <= 20) {
             humanPasscode = textPass;
           } else if (existingPwd && existingPwd.length <= 18) {
             humanPasscode = existingPwd;
-          } else if (isElectronics && !isMeet) {
-            humanPasscode = "dfkr";
           }
 
           if (isZoom && !hasPwdInUrl && (humanPasscode || textPass)) {
@@ -312,22 +300,15 @@ export function extractOnlineMeetings(
           let subgroup: 1 | 2 | undefined = src.subgroup;
           const lowerLine = line.toLowerCase();
 
-          if (lowerLine.includes("токарєв") || lowerLine.includes("токарев")) {
-            label = "Токарєва";
-            subgroup = 1;
-          } else if (lowerLine.includes("хочинськ") || lowerLine.includes("хочинск")) {
-            label = "Хочинська";
-            subgroup = 2;
-          } else {
-            // Перевіряємо вчителів зі списку викладачів пари
-            if (teacherTokens.length >= 1) {
-              const t0 = teacherTokens[0].split(/[\s.]+/)[0].toLowerCase();
-              if (t0 && lowerLine.includes(t0)) {
-                label = teacherTokens[0];
-                subgroup = 1;
-              }
+          // Перевіряємо вчителів зі списку викладачів пари
+          if (teacherTokens.length >= 1) {
+            const t0 = teacherTokens[0].split(/[\s.]+/)[0].toLowerCase();
+            if (t0 && lowerLine.includes(t0)) {
+              label = teacherTokens[0];
+              subgroup = 1;
             }
-            if (!label && teacherTokens.length >= 2) {
+          }
+          if (!label && teacherTokens.length >= 2) {
               const t1 = teacherTokens[1].split(/[\s.]+/)[0].toLowerCase();
               if (t1 && lowerLine.includes(t1)) {
                 label = teacherTokens[1];
@@ -356,12 +337,6 @@ export function extractOnlineMeetings(
                 }
               }
             }
-          }
-
-          if (!label && isLegacy85ForeignLang) {
-            label = isMeet ? "Токарєва" : "Хочинська";
-            subgroup = isMeet ? 1 : 2;
-          }
 
           const platform: MeetingInfo["platform"] = isMeet
             ? "meet"
@@ -391,52 +366,39 @@ export function extractOnlineMeetings(
           let label: string | undefined = src.defaultLabel;
           let subgroup: 1 | 2 | undefined = src.subgroup;
           const lowerLine = line.toLowerCase();
-          if (lowerLine.includes("токарєв") || lowerLine.includes("токарев")) {
-            label = "Токарєва";
-            subgroup = 1;
-          } else if (lowerLine.includes("хочинськ") || lowerLine.includes("хочинск")) {
-            label = "Хочинська";
-            subgroup = 2;
-          } else {
-            if (teacherTokens.length >= 1) {
-              const t0 = teacherTokens[0].split(/[\s.]+/)[0].toLowerCase();
-              if (t0 && lowerLine.includes(t0)) {
-                label = teacherTokens[0];
-                subgroup = 1;
-              }
-            }
-            if (!label && teacherTokens.length >= 2) {
-              const t1 = teacherTokens[1].split(/[\s.]+/)[0].toLowerCase();
-              if (t1 && lowerLine.includes(t1)) {
-                label = teacherTokens[1];
-                subgroup = 2;
-              }
-            }
-            if (!label) {
-              if (/(?:1\s*[-–]?\s*підгр|1-ша\s*підгр|1\s*підгрупа)/i.test(line)) {
-                subgroup = 1;
-                label = teacherTokens[0] || "1 підгр.";
-              } else if (/(?:2\s*[-–]?\s*підгр|2-га\s*підгр|2\s*підгрупа)/i.test(line)) {
-                subgroup = 2;
-                label = teacherTokens[1] || "2 підгр.";
-              }
-            }
-            if (!label) {
-              const prefixMatch = line.match(
-                /^(?:\[([^\]]+)\]|([А-Яа-яІіЇїЄєҐґa-zA-Z0-9\s.'—–\-]+|\d+\s*підгрупа|підгрупа\s*\d+))\s*[:\-–]?\s*\[🔒/i
-              );
-              if (prefixMatch) {
-                const raw = (prefixMatch[1] || prefixMatch[2] || "").trim();
-                if (raw.length >= 2 && raw.length <= 30 && !raw.includes("🔒")) {
-                  label = raw;
-                }
-              }
+          if (teacherTokens.length >= 1) {
+            const t0 = teacherTokens[0].split(/[\s.]+/)[0].toLowerCase();
+            if (t0 && lowerLine.includes(t0)) {
+              label = teacherTokens[0];
+              subgroup = 1;
             }
           }
-
-          if (!label && isLegacy85ForeignLang) {
-            label = platform === "meet" ? "Токарєва" : "Хочинська";
-            subgroup = platform === "meet" ? 1 : 2;
+          if (!label && teacherTokens.length >= 2) {
+            const t1 = teacherTokens[1].split(/[\s.]+/)[0].toLowerCase();
+            if (t1 && lowerLine.includes(t1)) {
+              label = teacherTokens[1];
+              subgroup = 2;
+            }
+          }
+          if (!label) {
+            if (/(?:1\s*[-–]?\s*підгр|1-ша\s*підгр|1\s*підгрупа)/i.test(line)) {
+              subgroup = 1;
+              label = teacherTokens[0] || "1 підгр.";
+            } else if (/(?:2\s*[-–]?\s*підгр|2-га\s*підгр|2\s*підгрупа)/i.test(line)) {
+              subgroup = 2;
+              label = teacherTokens[1] || "2 підгр.";
+            }
+          }
+          if (!label) {
+            const prefixMatch = line.match(
+              /^(?:\[([^\]]+)\]|([А-Яа-яІіЇїЄєҐґa-zA-Z0-9\s.'—–\-]+|\d+\s*підгрупа|підгрупа\s*\d+))\s*[:\-–]?\s*\[🔒/i
+            );
+            if (prefixMatch) {
+              const raw = (prefixMatch[1] || prefixMatch[2] || "").trim();
+              if (raw.length >= 2 && raw.length <= 30 && !raw.includes("🔒")) {
+                label = raw;
+              }
+            }
           }
 
           results.push({
@@ -461,19 +423,6 @@ export function extractOnlineMeetings(
     });
   }
 
-  if (isLegacy85ForeignLang && results.length > 0) {
-    for (const r of results) {
-      if (!r.label) {
-        r.label = r.platform === "meet" ? "Токарєва" : "Хочинська";
-      }
-    }
-    results.sort((a, b) => {
-      if (a.label === "Токарєва") return -1;
-      if (b.label === "Токарєва") return 1;
-      return 0;
-    });
-  }
-
   return results;
 }
 
@@ -494,30 +443,38 @@ export interface FormattedLessonItem {
 
 export function formatLessonDetails(
   lesson: Lesson,
-  scheduleMode: "student" | "teacher" | "admin" = "student"
+  scheduleMode: "student" | "teacher" | "admin" = "student",
+  options?: { subgroup?: 1 | 2 | null; currentTeacherId?: number | null }
 ): FormattedLessonItem {
   const [startT = "", endT = ""] = (lesson.time || "").split("-").map((s) => s.trim());
   const subjectDisplay = lesson.event_title && lesson.event_title !== lesson.subject_name
     ? `${lesson.subject_name} (${lesson.event_title})`
     : lesson.subject_name;
 
+  const teacherTokens = (lesson.teacher_name || "")
+    .split(/\s*[,/]\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const hasMultipleTeachers = teacherTokens.length > 1 || Boolean(lesson.second_teacher_id);
+
+  let activeIdx: 0 | 1 | null = null;
+  if (scheduleMode === "teacher" && hasMultipleTeachers && options?.currentTeacherId != null) {
+    if (lesson.second_teacher_id === options.currentTeacherId) activeIdx = 1;
+    else if (lesson.teacher_id === options.currentTeacherId) activeIdx = 0;
+  } else if (scheduleMode !== "teacher" && hasMultipleTeachers && (options?.subgroup === 1 || options?.subgroup === 2)) {
+    activeIdx = options.subgroup === 1 ? 0 : 1;
+  }
+
   const secondary =
     scheduleMode === "teacher" && lesson.group_name
       ? `Група ${lesson.group_name}`
-      : lesson.teacher_name
-        ? formatTeachers(lesson.teacher_name)
-        : "";
+      : activeIdx !== null && teacherTokens[activeIdx]
+        ? formatTeachers(teacherTokens[activeIdx])
+        : lesson.teacher_name
+          ? formatTeachers(lesson.teacher_name)
+          : "";
 
-  const rawRooms = lesson.room
-    ? lesson.room
-        .split(/\s*[,/;]\s*/)
-        .map((r) => r.trim())
-        .filter(Boolean)
-    : [];
-
-  const roomText = rawRooms.length > 0 ? rawRooms.map(formatRoom).join(", ") : null;
-
-  const meetings = extractOnlineMeetings(
+  const allMeetings = extractOnlineMeetings(
     lesson.note,
     lesson.room,
     lesson.teacher_name,
@@ -525,6 +482,30 @@ export function formatLessonDetails(
     lesson.teacher_room,
     lesson.second_teacher_room
   );
+
+  const meetings =
+    activeIdx !== null
+      ? allMeetings.filter((m) => m.subgroup === activeIdx + 1 || m.subgroup == null)
+      : allMeetings;
+
+  const cleanedRoom = stripRoomNoise(lesson.room);
+  const baseRooms = cleanedRoom
+    ? cleanedRoom
+        .split(/\s*[,/;]\s*/)
+        .map((r) => r.trim())
+        .filter(Boolean)
+    : [];
+
+  let rawRooms = baseRooms;
+  if (activeIdx !== null) {
+    const [r1, r2] = resolveSubgroupRooms(lesson, true);
+    const subRoom = activeIdx === 1 ? r2 : r1;
+    rawRooms = subRoom && meetings.length === 0 ? [subRoom] : [];
+  } else if (!hasMultipleTeachers && lesson.is_online && meetings.length > 0) {
+    rawRooms = [];
+  }
+
+  const roomText = rawRooms.length > 0 ? rawRooms.map(formatRoom).join(", ") : null;
 
   let eventBadge: FormattedLessonItem["eventBadge"] = null;
   if (lesson.event_type) {
@@ -567,7 +548,8 @@ export function buildTelegramShareText(
   schedule: ScheduleResponse,
   scheduleMode: "student" | "teacher" | "admin" = "student",
   weekNumber?: number | null,
-  ownerLabel?: string
+  ownerLabel?: string,
+  options?: { subgroup?: 1 | 2 | null; currentTeacherId?: number | null }
 ): string {
   const dateObj = calendarDateIsoToUtcDate(schedule.date);
   const dateFormatted = new Intl.DateTimeFormat("uk-UA", {
@@ -623,7 +605,7 @@ export function buildTelegramShareText(
   );
 
   const lines = sortedLessons.map((l) => {
-    const item = formatLessonDetails(l, scheduleMode);
+    const item = formatLessonDetails(l, scheduleMode, options);
     if (item.isCancelled) {
       return `${item.lessonNumber}. ${item.time} — ${item.subjectName} (Скасовано)`;
     }
@@ -643,9 +625,9 @@ export function buildTelegramShareText(
     }
     if (item.meetings.length > 0) {
       const m = item.meetings[0];
-      const name = m.platform === "zoom" ? "Zoom" : m.platform === "meet" ? "Meet" : "Онлайн";
+      const name = m.platform === "zoom" ? "Zoom" : m.platform === "meet" ? "Meet" : m.platform === "teams" ? "Teams" : "Онлайн";
       if (m.isProtected || !m.url) {
-        parts.push(`💻 ${name}`);
+        parts.push(`🔒 ${name}`);
       } else {
         parts.push(`💻 ${name}: ${m.url}`);
       }

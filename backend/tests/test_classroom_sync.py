@@ -14,6 +14,14 @@ from app.routers.classroom import (
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 
+@pytest.fixture(autouse=True)
+def _enable_legacy_auth_for_existing_tests(monkeypatch):
+    """Існуючі модульні тести написані до обов'язкового session_token; окремі тести нижче перевіряють strict mode."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "classroom_legacy_auth", True)
+
+
 def test_parse_announcement_weekend_maps_to_monday():
     # Sunday, Oct 18, 2026, 15:30 Kyiv time
     sunday_dt = datetime(2026, 10, 18, 15, 30, tzinfo=KYIV_TZ)

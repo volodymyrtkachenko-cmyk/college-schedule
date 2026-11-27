@@ -23,6 +23,7 @@ interface OnboardingStep {
 export function TeacherOnboardingModal({
   teacherId,
   teacherName,
+  onClose,
   onComplete,
 }: TeacherOnboardingModalProps) {
   const { resolvedTheme, setTheme, accent, setAccent } = useTheme();
@@ -92,7 +93,7 @@ export function TeacherOnboardingModal({
   return (
     <AppDialog
       isOpen
-      onClose={handleFinish}
+      onClose={onClose}
       variant="sheet"
       maxWidth="480px"
       closeDisabled={isVerifyingPin}

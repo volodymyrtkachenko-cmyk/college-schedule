@@ -5,7 +5,7 @@ from typing import Optional
 from app.models import Group
 
 URL_RE = re.compile(
-    r"https?://(?:meet\.google\.com|[a-z0-9.-]*zoom\.us)/[^\s<>\"')|]+",
+    r"https?://(?:meet\.google\.com|(?:[a-z0-9-]+\.)*zoom\.us|teams\.microsoft\.com|teams\.live\.com)/[^\s<>\"')|]+",
     re.IGNORECASE,
 )
 BARE_MEET_RE = re.compile(

@@ -16,7 +16,7 @@ import tempfile
 import time
 import uuid
 import ortools
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload, joinedload
@@ -26,6 +26,7 @@ from app.database import async_session_factory, get_db
 from app.models import Curriculum, TeacherConstraint, ScheduleDraft, ScheduleSlot, Schedule, Teacher
 from app.models.entities import User
 from app.schemas.constraint import ScheduleDraftResponse
+from app.core.rate_limit import limiter
 from app.core.security import require_roles
 from app.services import solver
 from app.services.generator_settings import (
@@ -658,7 +659,9 @@ async def update_generator_settings(
 
 
 @router.post("", response_model=ScheduleDraftResponse, status_code=202)
+@limiter.limit("6/minute")
 async def generate_schedule(
+    request: Request,
     background_tasks: BackgroundTasks,
     max_time_in_seconds: int | None = Query(default=None, gt=0),
     term_id: int | None = Query(default=None),

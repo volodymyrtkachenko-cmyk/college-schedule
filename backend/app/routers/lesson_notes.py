@@ -8,7 +8,7 @@ from app.database import get_db
 from app.models import LessonOccurrenceNote, LessonNoteRevision, User, Group
 from app.services.versions import lock_versions
 from app.schemas.lesson_notes import NoteWrite, NoteResponse, NoteRevisionResponse
-from app.services.lesson_notes import authorize_group, active_note, archive_note, write_note, reject
+from app.services.lesson_notes import authorize_group, active_note, archive_note, delete_or_strip_user_note, write_note, reject
 
 router = APIRouter(prefix="/lesson-notes", tags=["lesson-notes"])
 
@@ -47,7 +47,7 @@ async def delete_note(group_id: int, note_date: date, lesson_number: int,
         reject("note_not_found", "Примітку не знайдено", 404)
     if row.revision != expected_revision:
         reject("note_revision_changed", "Примітку вже змінили. Оновіть розклад.")
-    await archive_note(db, row, "deleted", user.id)
+    await delete_or_strip_user_note(db, row, user.id)
     await db.commit()
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 

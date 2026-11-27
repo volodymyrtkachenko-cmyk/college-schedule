@@ -194,6 +194,10 @@ async def schedule_auto_import_loop() -> None:
         except asyncio.CancelledError:
             break
         except Exception as e:
+            if getattr(e, "status_code", None) == 409:
+                logger.info("Auto-import skipped: another import is already running")
+                await asyncio.sleep(300)
+                continue
             logger.warning(f"Auto-import cycle error: {e}")
             try:
                 async with async_session_factory() as err_db:

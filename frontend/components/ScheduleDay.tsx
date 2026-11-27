@@ -22,6 +22,7 @@ import { LearningModeBadge } from "./schedule/LearningModeBadge";
 import { SchedulePeriodCard, CompactSchedulePeriodCard } from "./SchedulePeriodCard";
 import { ClockIcon, CoffeeIcon } from "./ui/Icons";
 import { useTheme } from "../lib/useTheme";
+import { useUserSettings } from "../lib/useUserSettings";
 import {
   UKR_DAY_MONTH_LONG_FMT,
   UKR_DAY_MONTH_SHORT_FMT,
@@ -115,8 +116,17 @@ export const ScheduleDay = memo(function ScheduleDay({
           ? `Група ${firstLesson.group_name}`
           : "Розклад занять";
 
+  const { settings } = useUserSettings();
+  const activeSubgroup =
+    settings.defaultSubgroup === 1 || settings.defaultSubgroup === 2
+      ? settings.defaultSubgroup
+      : null;
+
   const handleShareDay = async () => {
-    const text = buildTelegramShareText(schedule, scheduleMode, weekNumber, ownerLabel);
+    const text = buildTelegramShareText(schedule, scheduleMode, weekNumber, ownerLabel, {
+      subgroup: activeSubgroup,
+      currentTeacherId,
+    });
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
@@ -142,7 +152,10 @@ export const ScheduleDay = memo(function ScheduleDay({
     setSharingImage(true);
     try {
       const { shareScheduleAsImage } = await import("../lib/shareImage");
-      const result = await shareScheduleAsImage(schedule, scheduleMode, ownerLabel, weekNumber, resolvedTheme);
+      const result = await shareScheduleAsImage(schedule, scheduleMode, ownerLabel, weekNumber, resolvedTheme, {
+        subgroup: activeSubgroup,
+        currentTeacherId,
+      });
       if (result === "copied") {
         showToast("Картинку скопійовано!", "success");
       } else if (result === "downloaded") {

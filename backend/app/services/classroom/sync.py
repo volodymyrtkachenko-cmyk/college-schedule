@@ -43,6 +43,7 @@ from app.services.classroom.parser import (
     _parse_announcement,
     _resolve_matched_teacher_surname,
     _task_line_belongs_to_sync,
+    extract_surname,
 )
 from app.services.classroom.state import (
     CACHE_TTL_TEACHERS_TOPICS,
@@ -78,6 +79,57 @@ logger = logging.getLogger(__name__)
 _HAS_SUBGROUPS_CACHE: dict[tuple[int, int, int], tuple[float, bool]] = {}
 _HAS_SUBGROUPS_TTL = 300.0
 _HAS_SUBGROUPS_MAX = 256
+
+
+def _is_allowed_classroom_email(email: Optional[str]) -> bool:
+    from app.config import settings
+    raw_domains = (getattr(settings, "classroom_allowed_domains", "kre.dp.ua") or "").strip()
+    if not raw_domains or raw_domains == "*":
+        return True
+    allowed = {d.strip().lstrip("@").lower() for d in raw_domains.split(",") if d.strip()}
+    if not allowed or "*" in allowed:
+        return True
+    clean_email = (email or "").strip().lower()
+    if "@" not in clean_email:
+        return False
+    domain = clean_email.rsplit("@", 1)[1]
+    return domain in allowed
+
+
+async def _is_authorized_college_account(
+    db: AsyncSession,
+    email: Optional[str],
+    group_id: Optional[int] = None,
+) -> bool:
+    if _is_allowed_classroom_email(email):
+        return True
+    clean_email = (email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        return False
+    teacher_match = await db.scalar(
+        select(Teacher.id).where(Teacher.is_active.is_(True), func.lower(Teacher.email) == clean_email).limit(1)
+    )
+    if teacher_match is not None:
+        return True
+    if group_id is not None:
+        student_match = await db.scalar(
+            select(GroupStudent.id)
+            .where(GroupStudent.group_id == group_id, func.lower(GroupStudent.email) == clean_email)
+            .limit(1)
+        )
+        if student_match is not None:
+            return True
+        cred_match = await db.scalar(
+            select(ClassroomCredential.id)
+            .where(
+                ClassroomCredential.group_id == group_id,
+                func.lower(ClassroomCredential.email) == clean_email,
+            )
+            .limit(1)
+        )
+        if cred_match is not None:
+            return True
+    return False
 
 
 class _MergedClassroomResponse:
@@ -385,7 +437,7 @@ async def perform_course_sync(
                                 if not full_name:
                                     continue
 
-                                p_uid = f"dir_{abs(hash(email or full_name)) % (10**12)}"
+                                p_uid = f"dir_{hashlib.sha256((email or full_name).strip().lower().encode('utf-8')).hexdigest()[:12]}"
                                 if p_uid not in students_by_user_id:
                                     students_by_user_id[p_uid] = {
                                         "classroom_user_id": p_uid[:64],
@@ -543,20 +595,23 @@ async def perform_course_sync(
                     if fn:
                         t_toks = [w for w in _norm(fn).split() if len(w) >= 3]
 
-                        parts = [p for p in fn.split() if len(p) > 2]
-                        matched_db_t = None
-                        for part in parts:
-                            part_low = part.lower()
-                            matched_db_t = next(
-                                (dbt for dbt in db_teachers if part_low in dbt.name.lower()),
+                        fn_surname = extract_surname(fn).strip().lower()
+                        matched_db_t = (
+                            next(
+                                (
+                                    dbt for dbt in db_teachers
+                                    if dbt.name and dbt.name.split()[0].strip().lower() == fn_surname
+                                ),
                                 None,
                             )
-                            if matched_db_t:
-                                if not matched_db_t.full_name:
-                                    matched_db_t.full_name = fn[:150]
-                                if email and not matched_db_t.email:
-                                    matched_db_t.email = email[:255]
-                                break
+                            if fn_surname
+                            else None
+                        )
+                        if matched_db_t:
+                            if not matched_db_t.full_name:
+                                matched_db_t.full_name = fn[:150]
+                            if email and not matched_db_t.email and _is_allowed_classroom_email(email):
+                                matched_db_t.email = email[:255]
 
                         if matched_db_t:
                             db_first = _norm(matched_db_t.name.split()[0])
@@ -1920,6 +1975,18 @@ async def sync_classroom_account_flow(
                 detail="Не знайдено курс вашої групи у Classroom (наприклад, КІ-24-2/9-85).",
             )
 
+        candidate_email = (
+            profile_email
+            or (verified_session.get("email") if verified_session else None)
+            or (db_lookup_cred.email if db_lookup_cred else None)
+            or ""
+        ).strip() or None
+        if not await _is_authorized_college_account(db, candidate_email, detected_group.id):
+            raise HTTPException(
+                status_code=403,
+                detail="Підключення дозволено лише з корпоративної пошти коледжу (@kre.dp.ua).",
+            )
+
         now_utc = datetime.now(timezone.utc)
         plain_refresh = (decrypt_token(refresh_token) if refresh_token else "") or ""
         plain_refresh = plain_refresh.strip()
@@ -2173,7 +2240,7 @@ async def sync_classroom_account_flow(
             "group_name": detected_group.name,
             "course_name": binding.course_name,
             "last_synced_at": binding.last_synced_at.isoformat() if binding.last_synced_at else now_utc.isoformat(),
-            "access_token": access_token,
+            "access_token": access_token if code_exchanged else None,
             "refresh_token": None,
             "session_token": issued_session_token,
             "needs_relink": bool(cred and getattr(cred, "needs_relink", False)),
@@ -2239,6 +2306,12 @@ async def disconnect_classroom_account_flow(
             payload.group_id,
         )
         target_user_id = payload.google_user_id.strip() or None
+
+    if not target_user_id and not target_email and not plain_rt:
+        raise HTTPException(
+            status_code=400,
+            detail="Не вказано дані акаунта для від'єднання",
+        )
 
     query = select(ClassroomCredential)
     if payload.group_id:
@@ -2884,12 +2957,18 @@ async def _fetch_user_submissions_impl(
                         if not fn:
                             continue
                         t_toks = [w for w in _norm(fn).split() if len(w) >= 3]
-                        matched_db_t = None
-                        for part in [p for p in fn.split() if len(p) > 2]:
-                            p_low = part.lower()
-                            matched_db_t = next((dbt for dbt in db_teachers if p_low in dbt.name.lower()), None)
-                            if matched_db_t:
-                                break
+                        fn_surname = extract_surname(fn).strip().lower()
+                        matched_db_t = (
+                            next(
+                                (
+                                    dbt for dbt in db_teachers
+                                    if dbt.name and dbt.name.split()[0].strip().lower() == fn_surname
+                                ),
+                                None,
+                            )
+                            if fn_surname
+                            else None
+                        )
                         if matched_db_t:
                             db_first = _norm(matched_db_t.name.split()[0])
                             if db_first and db_first not in t_toks:

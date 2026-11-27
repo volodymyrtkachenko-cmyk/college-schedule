@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 
 interface UseKeyboardScheduleNavParams {
   view: "today" | "week";
+  mode?: "student" | "teacher";
   isAnyModalOpen: boolean;
   onOpenContextModal: () => void;
   onJumpToToday: () => void;
@@ -24,6 +25,7 @@ function hasOpenModalInDom(): boolean {
  */
 export function useKeyboardScheduleNav({
   view,
+  mode = "student",
   isAnyModalOpen,
   onOpenContextModal,
   onJumpToToday,
@@ -35,6 +37,7 @@ export function useKeyboardScheduleNav({
 }: UseKeyboardScheduleNavParams) {
   const actionsRef = useRef({
     view,
+    mode,
     isAnyModalOpen,
     onOpenContextModal,
     onJumpToToday,
@@ -46,6 +49,7 @@ export function useKeyboardScheduleNav({
   });
   actionsRef.current = {
     view,
+    mode,
     isAnyModalOpen,
     onOpenContextModal,
     onJumpToToday,
@@ -62,6 +66,7 @@ export function useKeyboardScheduleNav({
     const handleKeyDown = (e: KeyboardEvent) => {
       const {
         view: curView,
+        mode: curMode,
         isAnyModalOpen: modalOpen,
         onOpenContextModal: openContextModal,
         onJumpToToday: jumpToToday,
@@ -105,28 +110,30 @@ export function useKeyboardScheduleNav({
         return;
       }
 
-      if (e.key === "d" || e.key === "D") {
+      if (e.key === "d" || e.key === "D" || e.key === "в" || e.key === "В") {
         e.preventDefault();
         changeView("today");
         return;
       }
-      if (e.key === "w" || e.key === "W") {
+      if (e.key === "w" || e.key === "W" || e.key === "ц" || e.key === "Ц") {
         e.preventDefault();
         changeView("week");
         return;
       }
 
-      if (e.key === "1") {
-        setSubgroup(1);
-        return;
-      }
-      if (e.key === "2") {
-        setSubgroup(2);
-        return;
-      }
-      if (e.key === "0") {
-        setSubgroup("all");
-        return;
+      if (curMode !== "teacher") {
+        if (e.key === "1") {
+          setSubgroup(1);
+          return;
+        }
+        if (e.key === "2") {
+          setSubgroup(2);
+          return;
+        }
+        if (e.key === "0") {
+          setSubgroup("all");
+          return;
+        }
       }
 
       if (e.key === "ArrowLeft") {

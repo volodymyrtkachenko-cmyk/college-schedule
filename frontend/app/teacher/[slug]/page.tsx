@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { SchedulePageClient } from "../../../components/SchedulePageClient";
-import { SITE_URL } from "../../../lib/site";
+import { serializeJsonLd, SITE_URL } from "../../../lib/site";
 import { getMondayCalendarIso } from "../../../lib/calendarDate";
 import { formatKyivDateIso, getKyivInitialWeekAnchor } from "../../../lib/date";
 import { findTeacherBySlug, toTeacherSlug } from "../../../lib/slug";
@@ -205,7 +205,7 @@ export default async function TeacherSchedulePage({
     <div className="min-h-dvh bg-transparent text-sys-text-primary">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
       <h1 className="sr-only">

@@ -37,6 +37,7 @@ def track_request(request: Request):
         ua = request.headers.get("user-agent", "unknown")
         sid = hashlib.md5(f"{ip}-{ua}".encode()).hexdigest()
 
+    sid = (sid or "")[:128]
     identifier = f"sid:{sid}"
 
     # If the user closes the tab/app, the frontend sends a leave beacon
@@ -45,8 +46,8 @@ def track_request(request: Request):
         return
 
     reported_role = request.query_params.get("role") or "guest"
-    username = request.query_params.get("u") or ""
-    name = request.query_params.get("n") or ""
+    username = (request.query_params.get("u") or "")[:100]
+    name = (request.query_params.get("n") or "")[:150]
 
     # Verify authorization strictly via Authorization Bearer header if staff role is reported
     role = "guest"

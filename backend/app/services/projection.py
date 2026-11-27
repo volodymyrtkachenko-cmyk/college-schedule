@@ -188,19 +188,28 @@ def is_same_day_swap(
     item_subject_id: Optional[int],
     item_teacher_id: Optional[int],
     base_lessons_for_day: list,
+    *,
+    item_lesson_number: Optional[int] = None,
+    item_second_teacher_id: Optional[int] = None,
 ) -> bool:
     """
     Checks if a lesson's subject and teacher already belong to the base schedule
-    of the group on that same day. If so, moving or swapping it across lesson numbers
-    is a rearrangement (перестановка), NOT a substitution (заміна).
+    of the group on that same day at a DIFFERENT lesson slot. If so, moving or
+    swapping it across lesson numbers is a rearrangement (перестановка), NOT a
+    substitution (заміна).
     """
     if not item_subject_id:
         return False
     for b in base_lessons_for_day:
-        if getattr(b, "group_id", None) == item_group_id and getattr(b, "subject_id", None) == item_subject_id:
-            b_teacher = getattr(b, "teacher_id", None)
-            if item_teacher_id is None or b_teacher is None or b_teacher == item_teacher_id:
-                return True
+        if getattr(b, "group_id", None) != item_group_id or getattr(b, "subject_id", None) != item_subject_id:
+            continue
+        if item_lesson_number is not None and getattr(b, "lesson_number", None) == item_lesson_number:
+            continue
+        if getattr(b, "teacher_id", None) != item_teacher_id:
+            continue
+        if hasattr(b, "second_teacher_id") and getattr(b, "second_teacher_id", None) != item_second_teacher_id:
+            continue
+        return True
     return False
 
 
@@ -492,7 +501,14 @@ async def build_projection(
             imp_teacher_name = resolve_teacher_names(imp.teacher, imp.second_teacher)
             is_swap_or_move = (
                 getattr(imp, "change_type", None) in ("swap", "move")
-                or is_same_day_swap(imp.group_id, imp.subject_id, imp.teacher_id, base_lessons)
+                or is_same_day_swap(
+                    imp.group_id,
+                    imp.subject_id,
+                    imp.teacher_id,
+                    base_lessons,
+                    item_lesson_number=imp.lesson_number,
+                    item_second_teacher_id=imp.second_teacher_id,
+                )
             )
             replace_slot(*key, EffectiveLesson(
                 group_id=imp.group_id, date=target_date, lesson_number=imp.lesson_number,
@@ -541,7 +557,14 @@ async def build_projection(
             # Add or replace
             ovr_room = resolve_effective_room(ovr.room, ovr.teacher, ovr.second_teacher)
             ovr_teacher_name = resolve_teacher_names(ovr.teacher, ovr.second_teacher)
-            is_swap_or_move = is_same_day_swap(ovr.group_id, ovr.subject_id, ovr.teacher_id, base_lessons)
+            is_swap_or_move = is_same_day_swap(
+                ovr.group_id,
+                ovr.subject_id,
+                ovr.teacher_id,
+                base_lessons,
+                item_lesson_number=ovr.lesson_number,
+                item_second_teacher_id=ovr.second_teacher_id,
+            )
             replace_slot(*key, EffectiveLesson(
                 group_id=ovr.group_id, date=target_date, lesson_number=ovr.lesson_number,
                 subject_id=ovr.subject_id, teacher_id=ovr.teacher_id, second_teacher_id=ovr.second_teacher_id,
@@ -950,7 +973,14 @@ async def build_week_projection(
                 imp_teacher_name = resolve_teacher_names(imp.teacher, imp.second_teacher)
                 is_swap_or_move = (
                     getattr(imp, "change_type", None) in ("swap", "move")
-                    or is_same_day_swap(imp.group_id, imp.subject_id, imp.teacher_id, day_base_lessons)
+                    or is_same_day_swap(
+                        imp.group_id,
+                        imp.subject_id,
+                        imp.teacher_id,
+                        day_base_lessons,
+                        item_lesson_number=imp.lesson_number,
+                        item_second_teacher_id=imp.second_teacher_id,
+                    )
                 )
                 replace_slot(
                     *key,
@@ -1018,7 +1048,14 @@ async def build_week_projection(
             else:
                 ovr_room = resolve_effective_room(ovr.room, ovr.teacher, ovr.second_teacher)
                 ovr_teacher_name = resolve_teacher_names(ovr.teacher, ovr.second_teacher)
-                is_swap_or_move = is_same_day_swap(ovr.group_id, ovr.subject_id, ovr.teacher_id, day_base_lessons)
+                is_swap_or_move = is_same_day_swap(
+                    ovr.group_id,
+                    ovr.subject_id,
+                    ovr.teacher_id,
+                    day_base_lessons,
+                    item_lesson_number=ovr.lesson_number,
+                    item_second_teacher_id=ovr.second_teacher_id,
+                )
                 replace_slot(
                     *key,
                     EffectiveLesson(

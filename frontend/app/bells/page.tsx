@@ -9,7 +9,7 @@ import {
   ClockIcon,
 } from "@/components/ui/Icons";
 import type { PublicBellsResponse } from "@/lib/api";
-import { SITE_URL } from "@/lib/site";
+import { serializeJsonLd, SITE_URL } from "@/lib/site";
 import { fetchBellsForSsr } from "@/lib/ssrApi";
 
 export const metadata: Metadata = {
@@ -158,7 +158,7 @@ export default async function BellsPage() {
       >
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
 
         <div className="mx-auto max-w-4xl px-4 sm:px-6">

@@ -1,5 +1,24 @@
 export const MANUAL_DONE_STATE = "MANUAL_DONE";
 
+const SAFE_HTTP_URL_RE = /^https?:\/\/[^\s"'<>]+$/i;
+
+export function sanitizeHttpUrl(rawUrl?: string | null): string | null {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !SAFE_HTTP_URL_RE.test(trimmed)) return null;
+  if (typeof URL === "function") {
+    try {
+      const parsed = new URL(trimmed);
+      if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
 export interface PersonalSubmission {
   state: string;
   grade?: number | null;
@@ -172,18 +191,74 @@ export function applyManualDoneOverlay(
   return next;
 }
 
+function extractFoldedSurname(name?: string | null): string {
+  const raw = (name || "").trim().toLowerCase().split(/[\s.]+/)[0] || "";
+  return raw.replace(/['’ʼ`]/g, "").replace(/є/g, "е").replace(/ї/g, "і").replace(/ґ/g, "г");
+}
+
+function matchesTeacherNameToken(haystack: string, surnameFolded: string): boolean {
+  if (!surnameFolded || surnameFolded.length < 3 || !haystack) return false;
+  const normHay = haystack
+    .toLowerCase()
+    .replace(/['’ʼ`]/g, "")
+    .replace(/є/g, "е")
+    .replace(/ї/g, "і")
+    .replace(/ґ/g, "г");
+  return normHay.includes(surnameFolded);
+}
+
 /**
- * Determines whether a task belongs to the currently linked student when personal submissions exist.
+ * Determines whether a task belongs to the currently selected subgroup / linked student.
  */
 export function isOwnTask(
   isLinked: boolean,
   submissions: Record<string, PersonalSubmission>,
   url: string | null | undefined,
-  _taskTeacher?: string | null,
-  _personalTeachers?: string[],
-  _taskTitle?: string | null,
-  _explicitSubgroup?: number | null
+  taskTeacher?: string | null,
+  personalTeachers?: string[],
+  taskTitle?: string | null,
+  explicitSubgroup?: number | null,
+  lessonTeachers?: string[]
 ): boolean {
+  let effSub: 1 | 2 | null =
+    explicitSubgroup === 1 || explicitSubgroup === 2 ? explicitSubgroup : null;
+
+  if (effSub === null && isLinked && personalTeachers && personalTeachers.length > 0 && lessonTeachers && lessonTeachers.length >= 2) {
+    const s0 = extractFoldedSurname(lessonTeachers[0]);
+    const s1 = extractFoldedSurname(lessonTeachers[1]);
+    const m0 = s0 ? personalTeachers.some((pt) => matchesTeacherNameToken(pt, s0)) : false;
+    const m1 = s1 ? personalTeachers.some((pt) => matchesTeacherNameToken(pt, s1)) : false;
+    if (m0 && !m1) effSub = 1;
+    else if (m1 && !m0) effSub = 2;
+  }
+
+  if (effSub === 1 || effSub === 2) {
+    const tTeacher = (taskTeacher || "").trim().toLowerCase();
+    const tTitle = (taskTitle || "").trim().toLowerCase();
+    const marksSub1 =
+      /\b1\s*[-–—]?\s*(?:ша\s*)?підгр|підгрупа\s*1\b|підгр\.?\s*1\b/i.test(tTeacher) ||
+      tTeacher === "1" ||
+      /[\(\[]\s*1\s*[-–—]?\s*(?:ша\s*)?підгр/i.test(tTitle);
+    const marksSub2 =
+      /\b2\s*[-–—]?\s*(?:га\s*)?підгр|підгрупа\s*2\b|підгр\.?\s*2\b/i.test(tTeacher) ||
+      tTeacher === "2" ||
+      /[\(\[]\s*2\s*[-–—]?\s*(?:га\s*)?підгр/i.test(tTitle);
+
+    if (effSub === 1 && marksSub2 && !marksSub1) return false;
+    if (effSub === 2 && marksSub1 && !marksSub2) return false;
+
+    if (lessonTeachers && lessonTeachers.length >= 2) {
+      const s0 = extractFoldedSurname(lessonTeachers[0]);
+      const s1 = extractFoldedSurname(lessonTeachers[1]);
+      if (s0 && s1 && s0 !== s1) {
+        const m0 = matchesTeacherNameToken(tTeacher, s0) || matchesTeacherNameToken(tTitle, s0);
+        const m1 = matchesTeacherNameToken(tTeacher, s1) || matchesTeacherNameToken(tTitle, s1);
+        if (effSub === 1 && m1 && !m0) return false;
+        if (effSub === 2 && m0 && !m1) return false;
+      }
+    }
+  }
+
   if (!isLinked) return true;
 
   const hasSubmissions = Object.values(submissions).some((s) => Boolean(s && !s.isManualOnly));

@@ -20,7 +20,14 @@ from app.schemas import (
     SubjectResource, SubjectUpdate, TeacherCreate, TeacherResource, TeacherUpdate,
 )
 
-from app.services.directory_cache import _DIR_CACHE, _DIR_JSON_CACHE, invalidate_directory_cache
+from app.services.directory_cache import (
+    _DIR_CACHE,
+    _DIR_CACHE_TS,
+    _DIR_CACHE_TTL,
+    _DIR_JSON_CACHE,
+    _DIR_JSON_CACHE_TS,
+    invalidate_directory_cache,
+)
 from app.services.projection import clean_room_string
 
 router = APIRouter(tags=["directory"])
@@ -32,11 +39,14 @@ admin_router = APIRouter(
 
 
 async def items(model, db: AsyncSession):
+    import time as _time
     from app.services import cache_rev
     rev = cache_rev.global_rev
     key = (model, rev)
+    now_mono = _time.monotonic()
     cached = _DIR_CACHE.get(key)
-    if cached is not None:
+    cached_ts = _DIR_CACHE_TS.get(key, 0.0)
+    if cached is not None and (now_mono - cached_ts) < _DIR_CACHE_TTL:
         return cached
     data = list((await db.scalars(
         select(model).where(model.is_active.is_(True)).order_by(model.name)
@@ -46,7 +56,9 @@ async def items(model, db: AsyncSession):
     stale = [k for k in _DIR_CACHE if k[1] != rev]
     for k in stale:
         _DIR_CACHE.pop(k, None)
+        _DIR_CACHE_TS.pop(k, None)
     _DIR_CACHE[key] = data
+    _DIR_CACHE_TS[key] = now_mono
     return data
 
 
@@ -60,6 +72,7 @@ async def _cached_directory_response(
     *,
     date_sensitive: bool = False,
     filter_fn=None,
+    transform_fn=None,
 ) -> Response:
     from app.services import cache_rev
 
@@ -72,19 +85,26 @@ async def _cached_directory_response(
     if cache_rev.etag_matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=dict(response.headers))
 
+    import time as _time
     rev = cache_rev.global_rev
     json_key = (kind, rev, today_key)
+    now_mono = _time.monotonic()
     raw_bytes = _DIR_JSON_CACHE.get(json_key)
-    if raw_bytes is None:
+    json_ts = _DIR_JSON_CACHE_TS.get(json_key, 0.0)
+    if raw_bytes is None or (now_mono - json_ts) >= _DIR_CACHE_TTL:
         rows = await items(model, db)
         if filter_fn is not None:
             rows = [r for r in rows if filter_fn(r)]
         serialized = [schema.model_validate(r).model_dump(mode="json") for r in rows]
+        if transform_fn is not None:
+            serialized = [transform_fn(item) for item in serialized]
         raw_bytes = json.dumps(serialized, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         stale = [k for k in _DIR_JSON_CACHE if k[0] == kind and k[1] != rev]
         for k in stale:
             _DIR_JSON_CACHE.pop(k, None)
+            _DIR_JSON_CACHE_TS.pop(k, None)
         _DIR_JSON_CACHE[json_key] = raw_bytes
+        _DIR_JSON_CACHE_TS[json_key] = now_mono
 
     return Response(content=raw_bytes, media_type="application/json", headers=dict(response.headers))
 
@@ -103,6 +123,13 @@ async def groups(request: Request, response: Response, db: AsyncSession = Depend
 
 @router.get("/teachers", response_model=list[TeacherResource])
 async def teachers(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    from app.services.classroom_access import sanitize_room_for_guest
+
+    def _sanitize_public_teacher(item: dict) -> dict:
+        item["email"] = None
+        item["room"], _ = sanitize_room_for_guest(item.get("room"))
+        return item
+
     return await _cached_directory_response(
         request,
         response,
@@ -111,6 +138,7 @@ async def teachers(request: Request, response: Response, db: AsyncSession = Depe
         TeacherResource,
         db,
         filter_fn=lambda t: bool(t.name and "!" not in t.name),
+        transform_fn=_sanitize_public_teacher,
     )
 
 

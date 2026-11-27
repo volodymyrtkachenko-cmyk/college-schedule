@@ -107,7 +107,7 @@ test('onlineMeetings resolves dual-teacher Zoom/Meet links by teacher surname an
   assert.ok(lib.getMeetingBtnStyle('meet', true, 'compact').includes('emerald-600'));
 });
 
-test('dualTeacherTasks groups tasks by subgroup and orders active subgroup first', () => {
+test('dualTeacherTasks groups tasks by subgroup and excludes other subgroup when active subgroup is selected', () => {
   const lib = loadLessonCardLib('2026-10-12T09:00:00Z');
   const dl = lib.parseTaskDeadline('до 15.10');
   const items = [
@@ -120,9 +120,55 @@ test('dualTeacherTasks groups tasks by subgroup and orders active subgroup first
     { name: 'Хочинський О.О.', displayName: 'Хочинський О.О.' },
   ];
 
-  const grouped = lib.groupDualTeacherTasks(items, secondary, 2);
-  assert.equal(grouped.length, 3);
-  assert.equal(grouped[0].teacher, 'Хочинський О.О. (2 підгр.)');
-  assert.equal(grouped[1].teacher, 'Токарєва Н.О. (1 підгр.)');
-  assert.equal(grouped[2].teacher, 'Інші завдання');
+  // Коли підгрупа 2 вибрана, показуємо єдину плоску групу (свої завдання + загальні, без 1 підгрупи)
+  const groupedSub2 = lib.groupDualTeacherTasks(items, secondary, 2);
+  assert.equal(groupedSub2.length, 1);
+  assert.equal(groupedSub2[0].teacher, null);
+  assert.equal(
+    groupedSub2[0].items.map((t) => t.title).join(','),
+    'Завдання 2,Загальне'
+  );
+
+  // Коли обидві підгрупи (null), показуємо всі 3 групи
+  const groupedAll = lib.groupDualTeacherTasks(items, secondary, null);
+  assert.equal(groupedAll.length, 3);
+});
+
+test('resolveSubgroupRooms prioritizes room_override and strips URL/noise', () => {
+  const { resolveSubgroupRooms } = loadTsModule(path.join(__dirname, '../lib/lesson-card/roomResolution.ts'));
+  const [r1, r2] = resolveSubgroupRooms(
+    {
+      room: 'ауд. 101, 202',
+      teacher_room: 'каб. 305 https://meet.google.com/abc-defg-hij',
+      second_teacher_room: 'ауд. 404',
+      room_override: '501, 502',
+    },
+    true
+  );
+  assert.equal(r1, '501');
+  assert.equal(r2, '502');
+
+  const [s1, s2] = resolveSubgroupRooms(
+    {
+      room: '101',
+      teacher_room: 'каб. 305 https://meet.google.com/abc-defg-hij',
+      second_teacher_room: null,
+    },
+    false
+  );
+  assert.equal(s1, 'каб. 305');
+  assert.equal(s2, null);
+});
+
+test('sanitizeHttpUrl blocks javascript/data URLs and serializeJsonLd escapes script/line-separators', () => {
+  const { sanitizeHttpUrl } = loadTsModule(path.join(__dirname, '../lib/classroomTaskFilter.ts'));
+  assert.equal(sanitizeHttpUrl('https://classroom.google.com/c/123'), 'https://classroom.google.com/c/123');
+  assert.equal(sanitizeHttpUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeHttpUrl('data:text/html,<script>alert(1)</script>'), null);
+
+  const { serializeJsonLd } = loadTsModule(path.join(__dirname, '../lib/site.ts'));
+  const serialized = serializeJsonLd({ name: '</script><script>alert(1)</script>&\u2028\u2029' });
+  assert.ok(!serialized.includes('</script>'));
+  assert.ok(serialized.includes('\\u003c/script\\u003e'));
+  assert.ok(serialized.includes('\\u0026'));
 });

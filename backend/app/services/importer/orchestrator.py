@@ -207,13 +207,19 @@ async def update_import_settings_values(db: AsyncSession, payload: dict) -> dict
             "true" if payload["auto_publish"] else "false",
         )
     if "anomaly_group_threshold" in payload:
-        val = float(payload["anomaly_group_threshold"])
-        if not 0.05 <= val <= 1.0:
+        try:
+            val = float(payload["anomaly_group_threshold"])
+        except (TypeError, ValueError):
+            raise HTTPException(422, "anomaly_group_threshold must be a valid number")
+        if not (0.05 <= val <= 1.0):
             raise HTTPException(422, "anomaly_group_threshold must be between 0.05 and 1.0")
         await settings_service.set(db, "import_anomaly_group_threshold", str(val))
     if "anomaly_total_threshold" in payload:
-        val = float(payload["anomaly_total_threshold"])
-        if not 0.05 <= val <= 1.0:
+        try:
+            val = float(payload["anomaly_total_threshold"])
+        except (TypeError, ValueError):
+            raise HTTPException(422, "anomaly_total_threshold must be a valid number")
+        if not (0.05 <= val <= 1.0):
             raise HTTPException(422, "anomaly_total_threshold must be between 0.05 and 1.0")
         await settings_service.set(db, "import_anomaly_total_threshold", str(val))
     return await get_import_settings(db)
@@ -280,9 +286,10 @@ async def _fetch_group_pages(
     weeks: int,
     errors: list[dict],
 ) -> list[tuple]:
+    from urllib.parse import quote, urljoin, urlsplit
     async with semaphore:
         parsed_results = []
-        url = f"{fetcher.base_url}?group={g_id}"
+        url = f"{fetcher.base_url}?group={quote(str(g_id), safe='')}"
         visited_urls: set[str] = set()
         visited_hashes: set[str] = set()
 
@@ -312,9 +319,12 @@ async def _fetch_group_pages(
                 parsed_results.append((parsed, url, page_hash))
 
                 if href:
-                    if not href.startswith("http"):
-                        href = "https://kre.dp.ua" + (href if href.startswith("/") else f"/{href}")
-                    url = href
+                    candidate_url = urljoin("https://kre.dp.ua/", href.strip())
+                    parsed_href = urlsplit(candidate_url)
+                    if parsed_href.scheme not in ("http", "https") or parsed_href.hostname not in ("kre.dp.ua", "www.kre.dp.ua"):
+                        logger.warning("Ignoring external pagination href for group %s: %s", g_id, href)
+                        break
+                    url = candidate_url
                 else:
                     break
             except Exception as e:

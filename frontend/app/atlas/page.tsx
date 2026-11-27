@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { AtlasClient } from "@/components/atlas/AtlasClient";
-import { SITE_URL } from "@/lib/site";
+import { serializeJsonLd, SITE_URL } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Атлас ДФКР — Інтерактивна мапа зв'язків",
@@ -64,7 +64,7 @@ export default function AtlasPage() {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
+          __html: serializeJsonLd(jsonLd),
         }}
       />
       <AtlasClient />

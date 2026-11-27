@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ReferenceRecord, ScheduleResponse } from "../../lib/api";
 import { formatWeekShareText, type HeaderLearningModeData } from "../../lib/schedule";
+import { useUserSettings } from "../../lib/useUserSettings";
 import { PeriodIcon, type getPeriodMeta } from "../SchedulePeriodCard";
 import { LearningModeBadge } from "./LearningModeBadge";
 
@@ -40,6 +41,11 @@ export function DesktopWeekHeaderBar({
   setToast,
 }: DesktopWeekHeaderBarProps) {
   const [sharingWeekImage, setSharingWeekImage] = useState(false);
+  const { settings } = useUserSettings();
+  const activeSubgroup =
+    settings.defaultSubgroup === 1 || settings.defaultSubgroup === 2
+      ? settings.defaultSubgroup
+      : null;
 
   const handleShareWeek = async () => {
     if (!week || week.length === 0) return;
@@ -53,6 +59,7 @@ export function DesktopWeekHeaderBar({
       weekRange,
       currentWeekNumber,
       weekType,
+      subgroup: activeSubgroup,
     });
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -82,7 +89,8 @@ export function DesktopWeekHeaderBar({
         ownerLabel,
         weekRange,
         currentWeekNumber,
-        resolvedTheme
+        resolvedTheme,
+        { subgroup: activeSubgroup, currentTeacherId: teacherId }
       );
       if (result === "copied") {
         setToast("Картинку тижня скопійовано!", "success");

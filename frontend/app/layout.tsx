@@ -11,7 +11,7 @@ import { BottomNav } from "../components/BottomNav";
 import { OnboardingGate } from "../components/OnboardingGate";
 import { NavigationTransitionProvider } from "../components/navigation/NavigationTransitionProvider";
 import { AppBackdrop } from "../components/AppBackdrop";
-import { SITE_URL, BACKEND_API_URL } from "../lib/site";
+import { serializeJsonLd, SITE_URL, BACKEND_API_URL } from "../lib/site";
 
 const manropeFont = Manrope({
   subsets: ["cyrillic", "latin"],
@@ -234,7 +234,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
         />
         <script
           dangerouslySetInnerHTML={{

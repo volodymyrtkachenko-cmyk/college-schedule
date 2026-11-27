@@ -18,6 +18,7 @@ import {
   useClassroomSubmissions,
 } from "../../lib/useClassroomSubmissions";
 import { formatTaskWord, DEFAULT_TASK_FILTERS, useTaskGroups } from "../../lib/useTaskGroups";
+import { useUserSettings } from "../../lib/useUserSettings";
 import type { FullTaskItem } from "../TaskCardItem";
 import type { ReturnTarget } from "./useScheduleSelection";
 
@@ -55,7 +56,8 @@ export function useScheduleDataFetch({
   const [classroomLastSyncedAt, setClassroomLastSyncedAt] = useState<string | null>(null);
   const classroomLastSyncedAtRef = useRef<string | null>(null);
   classroomLastSyncedAtRef.current = classroomLastSyncedAt;
-  const { isLinked, isLinkedToGroup, submissions, personalTeachers } = useClassroomSubmissions();
+  const { isLinked, isLinkedToGroup, submissions, personalTeachers, personalSubgroup } = useClassroomSubmissions();
+  const { settings } = useUserSettings();
   const hasGroupTaskAccess = mode !== "student" || isLinkedToGroup(groupId);
 
   const readCachedGroupTasks = useCallback((gid: number | null): any[] => {
@@ -448,8 +450,10 @@ export function useScheduleDataFetch({
         isLinked,
         submissions,
         personalTeachers,
+        selectedSubgroup: settings.defaultSubgroup,
+        personalSubgroup,
       }),
-    [mode, week, classroomTasks, isLinked, submissions, personalTeachers]
+    [mode, week, classroomTasks, isLinked, submissions, personalTeachers, settings.defaultSubgroup, personalSubgroup]
   );
 
   const sidebarTaskGroups = useTaskGroups(

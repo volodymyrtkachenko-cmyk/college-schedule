@@ -250,8 +250,8 @@ class LessonMutation(BaseModel):
     @field_validator("day_of_week")
     @classmethod
     def valid_day(cls, value):
-        if value is not None and not 1 <= value <= 7:
-            raise ValueError("day_of_week must be between 1 and 7")
+        if value is not None and not 1 <= value <= 5:
+            raise ValueError("day_of_week must be between 1 and 5")
         return value
 
     @field_validator("lesson_number")
