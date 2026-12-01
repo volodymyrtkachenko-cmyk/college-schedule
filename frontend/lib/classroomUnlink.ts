@@ -1,5 +1,6 @@
 import { classroomApi } from "./api/classroom";
 import { invalidateEtagCache, invalidateGroupStatusCache } from "./api/client";
+import { clearClientStateStorage } from "./classroomClientState";
 
 let classroomIdentityGeneration = 0;
 
@@ -129,6 +130,8 @@ function clearLocalClassroomKeys(storage: Storage): void {
   storage.removeItem(CLASSROOM_STORAGE_KEYS.NEEDS_RELINK);
   storage.removeItem(CLASSROOM_STORAGE_KEYS.NEEDS_RELINK_REASON);
   storage.removeItem("schedule:classroom_tasks");
+  storage.removeItem("schedule:classroom_client_synced_at");
+  clearClientStateStorage(storage);
   try {
     storage.removeItem(CLASSROOM_STORAGE_KEYS.SELECTED_SUBGROUP);
     storage.removeItem(CLASSROOM_STORAGE_KEYS.OVERDUE_BANNER_DISMISSAL);

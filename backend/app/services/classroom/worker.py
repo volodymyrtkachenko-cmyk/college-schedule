@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import time as _time
 from datetime import datetime, timedelta, timezone
@@ -42,10 +43,22 @@ from app.services.classroom.tokens import (
 logger = logging.getLogger(__name__)
 
 
-async def run_background_sync_task(group_id: int, force: bool = False) -> None:
+ON_DEMAND_MIN_SYNC_GAP_SECONDS = 90.0
+
+
+async def run_background_sync_task(
+    group_id: int,
+    force: bool = False,
+    user_triggered: bool = False,
+) -> None:
     """Неблокуюча фонова задача синхронізації у власній сесії БД."""
     async with async_session_factory() as db:
-        await trigger_background_sync_if_needed(db, group_id, force=force)
+        await trigger_background_sync_if_needed(
+            db,
+            group_id,
+            force=force,
+            user_triggered=user_triggered,
+        )
 
 
 # Classroom background synchronization timings:
@@ -129,8 +142,7 @@ def should_trigger_background_sync(group_id: Optional[int]) -> bool:
     now_mono = _time.monotonic()
     if now_mono < _sync_backoff_state.get(group_id, (0, 0.0))[1]:
         return False
-    now_kyiv = datetime.now(KYIV_TZ)
-    min_gap = _get_classroom_min_sync_gap_seconds(now_kyiv)
+    min_gap = ON_DEMAND_MIN_SYNC_GAP_SECONDS
     if now_mono - _last_request_trigger.get(group_id, -min_gap) < min_gap:
         return False
     _last_request_trigger[group_id] = now_mono
@@ -142,6 +154,7 @@ async def trigger_background_sync_if_needed(
     group_id: Optional[int],
     max_accounts: int = MAX_ACCOUNTS_PER_CYCLE,
     force: bool = False,
+    user_triggered: bool = False,
 ) -> None:
     if not group_id or group_id in _SYNC_LOCK_GROUPS:
         return
@@ -233,7 +246,11 @@ async def trigger_background_sync_if_needed(
             if not force and oldest.last_synced_at is not None:
                 oldest_ts = oldest.last_synced_at if oldest.last_synced_at.tzinfo else oldest.last_synced_at.replace(tzinfo=timezone.utc)
                 now_kyiv = now.astimezone(KYIV_TZ)
-                min_gap = _get_classroom_min_sync_gap_seconds(now_kyiv)
+                min_gap = (
+                    ON_DEMAND_MIN_SYNC_GAP_SECONDS
+                    if user_triggered
+                    else _get_classroom_min_sync_gap_seconds(now_kyiv)
+                )
                 if (now - oldest_ts).total_seconds() < min_gap:
                     if recovered_any:
                         await db.commit()
@@ -391,6 +408,7 @@ async def trigger_background_sync_if_needed(
                     continue
 
                 courses = courses_resp.json().get("courses", [])
+                was_unskipped = len(seen_course_ids) == 0
                 sync_res = await classroom_sync.perform_course_sync(
                     db,
                     group,
@@ -402,6 +420,13 @@ async def trigger_background_sync_if_needed(
                 )
                 for cid in sync_res.get("deduplicable_course_ids", sync_res.get("synced_course_ids", [])):
                     seen_course_ids.add(str(cid))
+
+                if was_unskipped and isinstance(sync_res.get("personal_tasks"), list):
+                    try:
+                        cred.personal_cache_json = json.dumps(sync_res["personal_tasks"], ensure_ascii=False)
+                        cred.personal_cache_at = now
+                    except Exception:
+                        pass
 
                 cred.last_synced_at = now
                 cred.fail_count = 0

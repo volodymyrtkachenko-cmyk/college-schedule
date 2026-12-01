@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import logging
 import re
 import ssl
@@ -27,7 +28,12 @@ from app.models import (
     Teacher,
 )
 from app.models.lesson_notes import LessonOccurrenceNote
-from app.schemas.classroom import ClassroomDisconnectRequest, ClassroomSyncRequest
+from app.schemas.classroom import (
+    ClassroomClientStateRequest,
+    ClassroomDisconnectRequest,
+    ClassroomSyncRequest,
+)
+from app.services.classroom import client_state as classroom_client_state
 from app.services.classroom import state as classroom_state
 from app.services.classroom import task_briefs as classroom_briefs
 from app.services.classroom import tokens as classroom_tokens
@@ -218,6 +224,7 @@ async def perform_course_sync(
     prefetched_user_email: Optional[str] = None,
     prefetched_google_user_id: Optional[str] = None,
     force: bool = False,
+    max_llm_calls: Optional[int] = None,
 ) -> dict:
     headers = {"Authorization": f"Bearer {access_token}"}
     synced_links = 0
@@ -1468,14 +1475,19 @@ async def perform_course_sync(
     await db.flush()
     try:
         async with db.begin_nested():
+            brief_kwargs: dict[str, Any] = {
+                "descriptions_by_url": task_descriptions_by_url,
+                "materials_by_url": task_materials_by_url,
+                "work_types_by_url": task_work_types_by_url,
+                "topics_by_url": task_topics_by_url,
+            }
+            if max_llm_calls is not None:
+                brief_kwargs["max_llm_calls"] = max_llm_calls
             await classroom_briefs.ensure_and_attach_task_briefs(
                 db,
                 group.id,
                 all_classroom_tasks,
-                descriptions_by_url=task_descriptions_by_url,
-                materials_by_url=task_materials_by_url,
-                work_types_by_url=task_work_types_by_url,
-                topics_by_url=task_topics_by_url,
+                **brief_kwargs,
             )
     except Exception as exc:
         logger.warning("Task briefs enrichment error during group sync: %s", _sanitize_error_msg(str(exc)))
@@ -1834,7 +1846,7 @@ async def sync_classroom_account_flow(
                             datetime.now(timezone.utc),
                         )
                     await db.commit()
-                if not payload.code and (payload.google_user_id or payload.email):
+                if not payload.code and (lookup_uid or lookup_email or payload.google_user_id or payload.email):
                     target_gid = payload.group_id or (db_lookup_cred.group_id if db_lookup_cred else 0)
                     return {
                         "status": "needs_relink" if is_perm else "temporary_error",
@@ -2059,7 +2071,8 @@ async def sync_classroom_account_flow(
             week_start=payload.week_start,
             prefetched_user_email=profile_email,
             prefetched_google_user_id=google_user_id,
-            force=True,
+            force=not payload.quiet,
+            max_llm_calls=0 if payload.quiet else None,
         )
 
         verified_google_uid = google_user_id or stats.get("google_user_id")
@@ -2216,6 +2229,22 @@ async def sync_classroom_account_flow(
                     for s_dup in stale_dups:
                         await db.delete(s_dup)
 
+        if cred is not None and isinstance(stats.get("personal_tasks"), list):
+            try:
+                cred.personal_cache_json = json.dumps(stats["personal_tasks"], ensure_ascii=False)
+                cred.personal_cache_at = now_utc
+            except Exception:
+                pass
+
+        merged_client_state = await classroom_client_state.persist_client_state_for_identity(
+            db,
+            google_user_id=str(effective_user_id) if effective_user_id else None,
+            email=final_email,
+            group_id=detected_group.id,
+            incoming_state=payload.client_state,
+            synced_tasks=stats.get("personal_tasks") or stats.get("tasks"),
+        )
+
         detected_group.updated_at = now_utc
         await db.commit()
         from app.services import cache_rev
@@ -2243,6 +2272,7 @@ async def sync_classroom_account_flow(
             "access_token": access_token if code_exchanged else None,
             "refresh_token": None,
             "session_token": issued_session_token,
+            "client_state": merged_client_state,
             "needs_relink": bool(cred and getattr(cred, "needs_relink", False)),
             **stats,
             "google_user_id": effective_user_id,
@@ -2432,6 +2462,8 @@ async def _fetch_user_submissions(
     access_token: Optional[str] = None,
     refresh_token: Optional[str] = None,
     session_token: Optional[str] = None,
+    client_state: Optional[dict[str, Any]] = None,
+    max_cache_age_seconds: Optional[int] = None,
 ) -> dict[str, Any]:
     """Fetch personal Classroom tasks/submissions for one student and manage commit/rollback."""
     write_tracker = _SessionWriteTracker(db).attach()
@@ -2445,6 +2477,8 @@ async def _fetch_user_submissions(
             access_token=access_token,
             refresh_token=refresh_token,
             session_token=session_token,
+            client_state=client_state,
+            max_cache_age_seconds=max_cache_age_seconds,
         )
     except SQLAlchemyError as db_exc:
         logger.error("User submissions DB transaction error: %s", _sanitize_error_msg(str(db_exc)))
@@ -2470,6 +2504,8 @@ async def _fetch_user_submissions_impl(
     access_token: Optional[str] = None,
     refresh_token: Optional[str] = None,
     session_token: Optional[str] = None,
+    client_state: Optional[dict[str, Any]] = None,
+    max_cache_age_seconds: Optional[int] = None,
 ) -> dict[str, Any]:
     from app.config import settings
     from app.core.security import create_classroom_session_token, verify_classroom_session_token
@@ -2579,6 +2615,86 @@ async def _fetch_user_submissions_impl(
         if seen_at is None or (now_utc - seen_at) >= _CLIENT_SEEN_TOUCH_INTERVAL:
             cred.last_client_seen_at = now_utc
 
+    if (
+        max_cache_age_seconds is not None
+        and max_cache_age_seconds > 0
+        and cred is not None
+        and cred.is_active
+        and not getattr(cred, "needs_relink", False)
+        and cred.personal_cache_json
+        and cred.personal_cache_at is not None
+    ):
+        cache_at = (
+            cred.personal_cache_at
+            if cred.personal_cache_at.tzinfo
+            else cred.personal_cache_at.replace(tzinfo=timezone.utc)
+        )
+        if (now_utc - cache_at).total_seconds() <= max_cache_age_seconds:
+            try:
+                cached_tasks = json.loads(cred.personal_cache_json)
+            except (ValueError, TypeError):
+                cached_tasks = None
+            if isinstance(cached_tasks, list):
+                eff_gid = cred.group_id or group_id
+                if eff_gid and cached_tasks:
+                    try:
+                        await classroom_briefs.attach_cached_briefs(db, eff_gid, cached_tasks)
+                    except Exception:
+                        pass
+                submissions_map: dict[str, dict] = {}
+                for t in cached_tasks:
+                    if not isinstance(t, dict):
+                        continue
+                    alt_link = t.get("alternate_link") or t.get("url")
+                    c_id = t.get("course_id")
+                    cw_id = t.get("id")
+                    sub_obj = {
+                        "state": t.get("state") or "NEW",
+                        "grade": t.get("grade"),
+                        "maxPoints": t.get("max_points"),
+                    }
+                    if alt_link:
+                        submissions_map[str(alt_link)] = sub_obj
+                    if c_id and cw_id:
+                        submissions_map[f"{c_id}_{cw_id}"] = sub_obj
+
+                final_uid = cred.google_user_id or eff_user_id
+                final_email = cred.email or eff_email
+                merged_client_state = await classroom_client_state.persist_client_state_for_identity(
+                    db,
+                    google_user_id=final_uid,
+                    email=final_email,
+                    group_id=eff_gid,
+                    incoming_state=client_state,
+                    synced_tasks=cached_tasks,
+                )
+                issued_sess = (
+                    create_classroom_session_token(
+                        google_user_id=final_uid,
+                        email=final_email,
+                        group_id=eff_gid,
+                    )
+                    if (final_uid or final_email)
+                    else None
+                )
+                if write_tracker.needs_commit():
+                    await db.commit()
+                return {
+                    "connected": True,
+                    "group_id": cred.group_id,
+                    "user_email": final_email,
+                    "google_user_id": final_uid,
+                    "submissions": submissions_map,
+                    "tasks": cached_tasks,
+                    "synced_subgroups": [int(cred.subgroup)] if getattr(cred, "subgroup", None) in (1, 2) else [],
+                    "last_synced_at": cred.last_synced_at.isoformat() if cred.last_synced_at else None,
+                    "session_token": issued_sess,
+                    "client_state": merged_client_state,
+                    "updated_at": now_utc.isoformat(),
+                    "needs_relink": False,
+                    "cached": True,
+                }
+
     refresh_err_msg: Optional[str] = None
     refresh_perm_err = False
     if not token and cred:
@@ -2646,6 +2762,15 @@ async def _fetch_user_submissions_impl(
                 "reason": "temporary_error",
                 "reason_code": "temporary_error",
             }
+        if identity_verified and cred is None:
+            return {
+                "connected": False,
+                "submissions": {},
+                "tasks": [],
+                "needs_relink": True,
+                "reason": "unauthenticated",
+                "reason_code": "no_refresh_token",
+            }
         return {
             "connected": False,
             "submissions": {},
@@ -2664,6 +2789,7 @@ async def _fetch_user_submissions_impl(
             if courses_resp.status_code == 401:
                 rt_to_try = cred.refresh_token if cred else plain_rt
                 if rt_to_try:
+                    classroom_tokens.invalidate_cached_access_token(rt_to_try)
                     fresh_tok, rt_err, rt_status = await classroom_tokens._refresh_google_token_detailed(rt_to_try)
                     if fresh_tok:
                         token = fresh_tok
@@ -3109,7 +3235,7 @@ async def _fetch_user_submissions_impl(
                                 materials_by_url=sub_materials_by_url,
                                 work_types_by_url=sub_work_types_by_url,
                                 topics_by_url=sub_topics_by_url,
-                                max_llm_calls=12,
+                                max_llm_calls=0,
                             )
                     except SQLAlchemyError:
                         raise
@@ -3137,6 +3263,29 @@ async def _fetch_user_submissions_impl(
 
             final_uid = cred.google_user_id if cred else eff_user_id
             final_email = cred.email if cred else eff_email
+            if cred is not None:
+                try:
+                    new_cache_json = json.dumps(tasks_list, ensure_ascii=False)
+                    cache_at = cred.personal_cache_at
+                    if cache_at is not None and cache_at.tzinfo is None:
+                        cache_at = cache_at.replace(tzinfo=timezone.utc)
+                    if (
+                        cred.personal_cache_json != new_cache_json
+                        or cache_at is None
+                        or (now_utc - cache_at).total_seconds() >= 600
+                    ):
+                        cred.personal_cache_json = new_cache_json
+                        cred.personal_cache_at = now_utc
+                except Exception:
+                    pass
+            merged_client_state = await classroom_client_state.persist_client_state_for_identity(
+                db,
+                google_user_id=final_uid,
+                email=final_email,
+                group_id=detected_group_id or group_id,
+                incoming_state=client_state,
+                synced_tasks=tasks_list,
+            )
             issued_sess = (
                 create_classroom_session_token(
                     google_user_id=final_uid,
@@ -3158,11 +3307,30 @@ async def _fetch_user_submissions_impl(
                 "synced_subgroups": sorted(list(synced_subgroups)),
                 "last_synced_at": cred.last_synced_at.isoformat() if (cred and cred.last_synced_at) else None,
                 "session_token": issued_sess,
+                "client_state": merged_client_state,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 "needs_relink": bool(cred and getattr(cred, "needs_relink", False)),
             }
             if write_tracker.needs_commit():
                 await db.commit()
+            if (
+                cred is not None
+                and cred.refresh_token
+                and eff_gid
+                and db.get_bind().dialect.name == "postgresql"
+            ):
+                cred_last_synced = cred.last_synced_at
+                if cred_last_synced is not None and cred_last_synced.tzinfo is None:
+                    cred_last_synced = cred_last_synced.replace(tzinfo=timezone.utc)
+                if cred_last_synced is None or (now_utc - cred_last_synced).total_seconds() >= 120:
+                    from app.services.classroom import worker as classroom_worker
+                    if classroom_worker.should_trigger_background_sync(eff_gid):
+                        try:
+                            asyncio.create_task(
+                                classroom_worker.run_background_sync_task(eff_gid, user_triggered=True)
+                            )
+                        except RuntimeError:
+                            pass
             return resp_payload
     except SQLAlchemyError:
         raise
@@ -3425,3 +3593,54 @@ async def reconstruct_tasks_from_notes(
         pass
     classroom_state._latest_group_tasks[group_id] = reconstructed
     return reconstructed
+
+
+async def sync_classroom_client_state_flow(
+    payload: ClassroomClientStateRequest,
+    db: AsyncSession,
+) -> dict[str, Any]:
+    """Verify student Classroom identity and LWW-merge cross-device UI/task preferences."""
+    from app.config import settings
+    from app.core.security import verify_classroom_session_token
+
+    eff_user_id: Optional[str] = None
+    eff_email: Optional[str] = None
+    eff_group_id = payload.group_id
+    identity_verified = False
+
+    verified_session = verify_classroom_session_token(payload.session_token)
+    if verified_session:
+        eff_user_id = verified_session.get("google_user_id")
+        eff_email = verified_session.get("email")
+        if not eff_group_id and verified_session.get("group_id"):
+            eff_group_id = verified_session.get("group_id")
+        identity_verified = True
+
+    token = (payload.access_token or "").strip() or None
+    if not identity_verified and token and token.startswith("ya29."):
+        v_uid, v_email, v_status = await _verify_google_access_token_identity(token)
+        if v_status == "verified":
+            eff_user_id = v_uid
+            eff_email = v_email
+            identity_verified = True
+
+    if not identity_verified:
+        if settings.classroom_legacy_auth and (payload.google_user_id or payload.email):
+            eff_user_id = (payload.google_user_id or "").strip() or None
+            eff_email = (payload.email or "").strip().lower() or None
+            identity_verified = True
+        else:
+            raise HTTPException(
+                status_code=401,
+                detail="Потрібне підтвердження сесії Google Classroom",
+            )
+
+    merged = await classroom_client_state.persist_client_state_for_identity(
+        db,
+        google_user_id=eff_user_id,
+        email=eff_email,
+        group_id=eff_group_id,
+        incoming_state=payload.client_state,
+    )
+    await db.commit()
+    return {"ok": True, "client_state": merged}

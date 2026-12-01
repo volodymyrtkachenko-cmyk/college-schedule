@@ -404,16 +404,23 @@ function resolveCachedScheduleSnapshot(params: {
   try {
     const cachedToday = window.localStorage.getItem(keys.todayKey);
     const cachedWeek = window.localStorage.getItem(keys.weekKey);
-    if (cachedToday && cachedWeek) {
-      return {
-        keys,
-        snapshot: {
-          kind: "storage",
-          today: JSON.parse(cachedToday) as ScheduleResponse,
-          week: JSON.parse(cachedWeek) as ScheduleResponse[],
-          rawJson: cachedWeek,
-        },
-      };
+    if (cachedWeek) {
+      const parsedWeek = JSON.parse(cachedWeek) as ScheduleResponse[];
+      if (Array.isArray(parsedWeek) && parsedWeek.length > 0) {
+        const todayIso = formatKyivDateIso(new Date());
+        const parsedToday = cachedToday
+          ? (JSON.parse(cachedToday) as ScheduleResponse)
+          : (parsedWeek.find((d) => d.date === todayIso) ?? parsedWeek[0]);
+        return {
+          keys,
+          snapshot: {
+            kind: "storage",
+            today: parsedToday,
+            week: parsedWeek,
+            rawJson: cachedWeek,
+          },
+        };
+      }
     }
   } catch {
     try {
@@ -422,7 +429,7 @@ function resolveCachedScheduleSnapshot(params: {
     } catch {}
   }
 
-  if (matchesInitialSsrSeed) {
+  if (matchesInitialSsrSeed && keys.storageTier === ":guest") {
     return {
       keys,
       snapshot: {
@@ -472,8 +479,16 @@ export function useSchedule(
     () => (initialWeek.length > 0 ? JSON.stringify(initialWeek) : ""),
     [initialWeek]
   );
+  const hasInitialGuestAuth =
+    typeof window === "undefined" ||
+    getScheduleAuthSignature(
+      initialMode ?? "student",
+      initialGroupId ?? null,
+      initialTeacherId ?? null
+    ) === "guest";
   const hasInitialSeedOnMount = Boolean(
     !includeCancelled &&
+      hasInitialGuestAuth &&
       initialWeek.length > 0 &&
       initialWeekStartIso &&
       formatKyivDateIso(weekAnchorDate) === initialWeekStartIso &&
@@ -501,6 +516,9 @@ export function useSchedule(
   const [isSlowNetwork, setIsSlowNetwork] = useState(false);
   const [isUsingFallbackCache, setIsUsingFallbackCache] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isCacheFresh, setIsCacheFresh] = useState(false);
+  const [initialFetchSettled, setInitialFetchSettled] = useState(false);
+  const lastNetworkFetchAtRef = useRef<number>(0);
 
   // Зберігаємо точний зліпок поточних даних на екрані, щоб не викликати setWeek/setToday, якщо дані з мережі не змінилися
   const lastRenderedWeekJsonRef = useRef<string>(hasInitialSeedOnMount ? initialWeekJson : "");
@@ -593,8 +611,10 @@ export function useSchedule(
       const email = window.localStorage.getItem("schedule:classroom_linked_email") || "";
       const linkedGid = window.localStorage.getItem("schedule:classroom_linked_group_id") || "";
       const pin = window.localStorage.getItem("college_schedule_teacher_pin") ? "pin" : "";
+      const adminSess = window.localStorage.getItem("schedule:has_admin_session") ? "adm" : "";
       const hasAuth = Boolean(
-        (resolvedMode === "teacher" && pin) ||
+        adminSess ||
+          (resolvedMode === "teacher" && pin) ||
           (resolvedMode === "student" && (uid || email) && (!linkedGid || Number(linkedGid) === resolvedGid))
       );
       const storageTier = hasAuth ? ":auth" : ":guest";
@@ -607,11 +627,22 @@ export function useSchedule(
 
       const cachedToday = window.localStorage.getItem(todayKey);
       const cachedWeek = window.localStorage.getItem(weekKey);
-      if (cachedToday && cachedWeek) {
-        lastRenderedWeekJsonRef.current = cachedWeek;
-        setToday(JSON.parse(cachedToday) as ScheduleResponse);
-        setWeek(JSON.parse(cachedWeek) as ScheduleResponse[]);
-        setLoading(false);
+      if (cachedWeek) {
+        const parsedWeek = JSON.parse(cachedWeek) as ScheduleResponse[];
+        if (Array.isArray(parsedWeek) && parsedWeek.length > 0) {
+          const todayIso = formatKyivDateIso(new Date());
+          const parsedToday = cachedToday
+            ? (JSON.parse(cachedToday) as ScheduleResponse)
+            : (parsedWeek.find((d) => d.date === todayIso) ?? parsedWeek[0]);
+          lastRenderedWeekJsonRef.current = cachedWeek;
+          setToday(parsedToday);
+          setWeek(parsedWeek);
+          setLoading(false);
+          const fetchedAt = Number(window.localStorage.getItem(`schedule:fetched_at:${weekKey}`) || "0");
+          if (fetchedAt > 0 && Date.now() - fetchedAt < 3 * 60 * 1000) {
+            setIsCacheFresh(true);
+          }
+        }
       }
     } catch {}
   }, [initialGroupId, initialTeacherId, initialMode, includeCancelled, user]);
@@ -945,6 +976,7 @@ export function useSchedule(
                 };
               try {
                 window.localStorage.setItem(adjKeys.weekKey, adjJson);
+                window.localStorage.setItem(`schedule:fetched_at:${adjKeys.weekKey}`, String(Date.now()));
                 pruneOldScheduleCache(adjKeys.targetKey, 6);
               } catch {}
               const liveSig = getScheduleAuthSignature(mode, groupId, teacherId);
@@ -998,6 +1030,8 @@ export function useSchedule(
         setLoading(false);
         if (snapshot.kind === "memory" && !forceNetwork && snapshot.isFresh) {
           setIsSlowNetwork(false);
+          setIsCacheFresh(true);
+          setInitialFetchSettled(true);
           scheduleAdjacentPrefetch();
           return;
         }
@@ -1034,6 +1068,7 @@ export function useSchedule(
           try {
             window.localStorage.setItem(todayKey, incomingTodayJson);
             window.localStorage.setItem(weekKey, incomingWeekJson);
+            window.localStorage.setItem(`schedule:fetched_at:${weekKey}`, String(Date.now()));
             pruneOldScheduleCache(targetKey, 6);
             if (mode === "student" && targetGroupId) {
               const allLessons = weekResponse.flatMap((d) => d.lessons || []);
@@ -1068,6 +1103,9 @@ export function useSchedule(
             setWeek(weekResponse);
           }
 
+          lastNetworkFetchAtRef.current = Date.now();
+          setIsCacheFresh(true);
+          setInitialFetchSettled(true);
           setIsUsingFallbackCache(false);
           setIsSlowNetwork(false);
           setError(null);
@@ -1075,6 +1113,7 @@ export function useSchedule(
         })
         .catch(() => {
           if (!isSubscribed || requestController?.signal.aborted) return;
+          setInitialFetchSettled(true);
           setIsSlowNetwork(false);
           if (!hasCachedSchedule) {
             setError("Слабке з'єднання з інтернетом. Не вдалося завантажити розклад із сервера.");
@@ -1096,19 +1135,46 @@ export function useSchedule(
       invalidateGroupStatusCache();
       fetchSchedule(true, true);
     };
+    const handleVisibilityOrOnline = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (Date.now() - lastNetworkFetchAtRef.current < 25_000) return;
+      fetchSchedule(true, true);
+    };
 
     window.addEventListener("schedule:refresh", handleScheduleRefresh);
     window.addEventListener("teacher-access-changed", handleClassroomAccessChange);
     window.addEventListener("classroom-access-changed", handleClassroomAccessChange);
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", handleVisibilityOrOnline);
+    }
+    window.addEventListener("focus", handleVisibilityOrOnline);
+    window.addEventListener("online", handleVisibilityOrOnline);
+
+    const liveInterval =
+      typeof globalThis.setInterval === "function"
+        ? globalThis.setInterval(() => {
+            if (typeof document !== "undefined" && document.visibilityState === "visible") {
+              fetchSchedule(true, true);
+            }
+          }, 120_000)
+        : null;
 
     return () => {
       isSubscribed = false;
       activeAbortController?.abort();
       if (prefetchTimer !== null) clearTimeout(prefetchTimer);
       for (const c of prefetchControllers) c.abort();
+      if (liveInterval !== null && typeof globalThis.clearInterval === "function") {
+        globalThis.clearInterval(liveInterval);
+      }
       window.removeEventListener("schedule:refresh", handleScheduleRefresh);
       window.removeEventListener("teacher-access-changed", handleClassroomAccessChange);
       window.removeEventListener("classroom-access-changed", handleClassroomAccessChange);
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", handleVisibilityOrOnline);
+      }
+      window.removeEventListener("focus", handleVisibilityOrOnline);
+      window.removeEventListener("online", handleVisibilityOrOnline);
     };
   }, [isSetupComplete, mode, activeTargetId, weekAnchorDate, includeCancelled]);
 
@@ -1240,6 +1306,8 @@ export function useSchedule(
     loading,
     isSlowNetwork,
     isUsingFallbackCache,
+    isCacheFresh,
+    initialFetchSettled,
     error,
     setToday,
     setWeek,

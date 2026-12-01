@@ -6,7 +6,7 @@ const withPwa = withPWAInit({
   skipWaiting: true,
   cacheOnFrontEndNav: true,
   cacheStartUrl: true,
-  dynamicStartUrl: false, // Мгновенный запуск App Shell из памяти телефона (0 мс ожидания сети)
+  dynamicStartUrl: true, // NetworkFirst для "/", щоб не запікати застарілий HTML при білді
   reloadOnOnline: false,  // Не перезагружать страницу целиком при переключении Wi-Fi / LTE
   disable: process.env.NODE_ENV === "development",
   extendDefaultRuntimeCaching: true,

@@ -555,6 +555,9 @@ class ClassroomCredential(Base):
     last_refresh_ok_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_client_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     granted_scopes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    personal_cache_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    personal_cache_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    client_state_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     group: Mapped["Group"] = relationship("Group")
 

@@ -11,6 +11,7 @@ from app.core.rate_limit import limiter
 from app.core.security import bearer_scheme, get_current_user
 from app.database import get_db
 from app.schemas.classroom import (
+    ClassroomClientStateRequest,
     ClassroomDisconnectRequest,
     ClassroomSyncRequest,
     ClassroomUserSubmissionsRequest,
@@ -67,6 +68,8 @@ async def get_user_submissions_post(
     eff_access_token = payload.access_token if payload else None
     eff_refresh_token = payload.refresh_token if payload else None
     eff_session_token = (payload.session_token if payload else None) or x_classroom_session
+    eff_client_state = payload.client_state if payload else None
+    eff_max_cache_age = payload.max_cache_age_seconds if payload else None
     return await classroom_sync._fetch_user_submissions(
         db,
         group_id=eff_group_id,
@@ -75,6 +78,8 @@ async def get_user_submissions_post(
         access_token=eff_access_token,
         refresh_token=eff_refresh_token,
         session_token=eff_session_token,
+        client_state=eff_client_state,
+        max_cache_age_seconds=eff_max_cache_age,
     )
 
 
@@ -105,6 +110,25 @@ async def get_user_submissions_get(
         refresh_token=refresh_token,
         session_token=eff_session_token,
     )
+
+
+@router.post("/client-state")
+@limiter.limit("60/minute")
+async def sync_classroom_client_state(
+    request: Request,
+    payload: ClassroomClientStateRequest,
+    x_classroom_session: Optional[str] = Header(None, alias="X-Classroom-Session"),
+    x_classroom_user_id: Optional[str] = Header(None, alias="X-Classroom-User-Id"),
+    x_classroom_email: Optional[str] = Header(None, alias="X-Classroom-Email"),
+    db: AsyncSession = Depends(get_db),
+):
+    if not payload.session_token and x_classroom_session:
+        payload.session_token = x_classroom_session
+    if not payload.google_user_id and x_classroom_user_id:
+        payload.google_user_id = x_classroom_user_id
+    if not payload.email and x_classroom_email:
+        payload.email = x_classroom_email
+    return await classroom_sync.sync_classroom_client_state_flow(payload, db)
 
 
 @router.post("/sync-all")

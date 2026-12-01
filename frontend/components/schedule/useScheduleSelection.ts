@@ -213,7 +213,7 @@ export function useScheduleSelection({
   const [view, setView] = useState<"today" | "week">("today");
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     try {
       const saved = localStorage.getItem("desktop_focus_mode");
       if (saved !== null) {
@@ -639,7 +639,10 @@ export function useScheduleSelection({
     const syncLiveClock = () => {
       const liveNow = getSyncedNow();
       setClockNow(liveNow);
-      if (ssrNowIso) {
+      const eveningIdx = getEveningSelectedDayIndex(liveNow);
+      if (eveningIdx !== null) {
+        setSelectedDayIndex(eveningIdx);
+      } else if (ssrNowIso) {
         const ssrDate = resolveClockDate(ssrNowIso);
         if (KYIV_DATE_FMT.format(ssrDate) !== KYIV_DATE_FMT.format(liveNow)) {
           const ssrIdx = getActualTodayIndex(ssrDate);
@@ -657,13 +660,6 @@ export function useScheduleSelection({
     window.addEventListener("visibilitychange", onVisible);
     return () => window.removeEventListener("visibilitychange", onVisible);
   }, [ssrNowIso]);
-
-  useEffect(() => {
-    const eveningIdx = getEveningSelectedDayIndex(getSyncedNow());
-    if (eveningIdx !== null) {
-      setSelectedDayIndex(eveningIdx);
-    }
-  }, []);
 
   const activeDayDate = useMemo(
     () => addDaysToCalendarIso(formatKyivDateIso(weekAnchorDate), selectedDayIndex),

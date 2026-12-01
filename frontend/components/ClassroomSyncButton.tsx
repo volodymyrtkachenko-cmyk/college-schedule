@@ -2,12 +2,10 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { api, invalidateGroupStatusCache } from "../lib/api";
+import { invalidateScheduleCache } from "../lib/hooks";
 import { useToast } from "./ToastProvider";
 import {
-  clearClassroomAccessToken,
-  getClassroomSilentAuth,
-  saveClassroomSyncData,
-  syncPersonalSubmissions,
+  syncClassroomQuietly,
   useClassroomSubmissions,
 } from "../lib/useClassroomSubmissions";
 import { requestClassroomAuth } from "../lib/classroomAuth";
@@ -32,171 +30,36 @@ export function ClassroomSyncButton({
 }) {
   const [syncing, setSyncing] = useState(false);
   const { showToast } = useToast();
-  const { linkedEmail, linkedGroupId } = useClassroomSubmissions();
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
-  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { linkedEmail, needsRelink } = useClassroomSubmissions();
   const onSyncedRef = useRef(onSynced);
   onSyncedRef.current = onSynced;
-
-  const checkAndRefreshScheduleIfUpdated = useCallback(
-    (gid: number, serverLastSyncedAt?: string | null) => {
-      if (!serverLastSyncedAt || typeof window === "undefined") return;
-      try {
-        const storageKey = `schedule:last_synced_at:${gid}`;
-        localStorage.setItem(storageKey, serverLastSyncedAt);
-      } catch {}
-    },
-    []
-  );
-
-  const fetchGroupStatusAndSchedulePoll = useCallback(
-    async (gid: number, isRetry = false, allowGroupTasksFallback = true) => {
-      try {
-        if (isRetry) {
-          invalidateGroupStatusCache();
-        }
-        const data = await api.classroom.groupStatus(gid);
-        if (!data) return;
-
-        if (data.last_synced_at) {
-          setLastSyncedAt(data.last_synced_at);
-          checkAndRefreshScheduleIfUpdated(gid, data.last_synced_at);
-        }
-
-        // ВАЖЛИВО: Якщо у студента прив'язана власна пошта (linkedEmail), його завдання
-        // завантажуються виключно через syncPersonalSubmissions (з його особистих курсів та підгрупи).
-        // Загальні data.tasks із groupStatus використовуємо ТІЛЬКИ якщо власна пошта не прив'язана!
-        if (allowGroupTasksFallback && !linkedEmail && data.tasks && Array.isArray(data.tasks)) {
-          onSyncedRef.current(gid, data.tasks, data.last_synced_at ?? null, true);
-        } else if (data.last_synced_at) {
-          onSyncedRef.current(gid, undefined, data.last_synced_at, true);
-        }
-
-        const isStale =
-          data.last_synced_at &&
-          Date.now() - new Date(data.last_synced_at).getTime() > 10 * 60 * 1000;
-
-        if (!isRetry && ((data as any).sync_in_progress || isStale)) {
-          if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
-          pollTimerRef.current = setTimeout(() => {
-            void fetchGroupStatusAndSchedulePoll(gid, true, allowGroupTasksFallback);
-          }, 5500);
-        }
-      } catch {}
-    },
-    [checkAndRefreshScheduleIfUpdated, linkedEmail]
-  );
-
-  useEffect(() => {
-    if (!currentGroupId) {
-      setLastSyncedAt(null);
-      return;
-    }
-    void fetchGroupStatusAndSchedulePoll(currentGroupId, false, !linkedEmail);
-    return () => {
-      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
-    };
-  }, [currentGroupId, linkedEmail, fetchGroupStatusAndSchedulePoll]);
-
-  const performSilentSync = useCallback(async () => {
-    if (!currentGroupId || syncing) return;
-
-    // Якщо користувач не прив'язав свою пошту або дивиться чужу групу — беремо лише публічний статус
-    if (!linkedEmail || (linkedGroupId && currentGroupId !== linkedGroupId)) {
-      await fetchGroupStatusAndSchedulePoll(currentGroupId, false, !linkedEmail);
-      return;
-    }
-
-    const throttleKey = `schedule:last_silent_sync:${currentGroupId}`;
-    const now = Date.now();
-    try {
-      const lastAttempt = sessionStorage.getItem(throttleKey);
-      if (lastAttempt && now - Number(lastAttempt) < 45 * 1000) {
-        await fetchGroupStatusAndSchedulePoll(currentGroupId, false, false);
-        return;
-      }
-      sessionStorage.setItem(throttleKey, String(now));
-    } catch {}
-
-    // 1. Завантажуємо ОСОБИСТІ завдання та здачі поточного студента за його власним google_user_id / email
-    let personalOk = false;
-    try {
-      personalOk = await syncPersonalSubmissions(currentGroupId);
-    } catch {}
-
-    // 2. Перевіряємо, чи оновилися посилання Meet/Zoom у розкладі групи (БЕЗ перезапису особистих завдань!)
-    await fetchGroupStatusAndSchedulePoll(currentGroupId, false, !personalOk);
-  }, [
-    currentGroupId,
-    syncing,
-    linkedEmail,
-    linkedGroupId,
-    fetchGroupStatusAndSchedulePoll,
-  ]);
-
-  // 1. Тиха синхронізація при завантаженні / зміні групи: без паузи коли кешу ще немає,
-  // та в найближчому idle-вікні браузера, якщо кеш завдань уже відображається.
-  useEffect(() => {
-    if (!currentGroupId) return;
-    let cancelled = false;
-    let idleId: number | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    let hasCachedTasks = false;
-    try {
-      hasCachedTasks = Boolean(
-        localStorage.getItem("schedule:classroom_tasks") ||
-          localStorage.getItem(`schedule:classroom_group_tasks:${currentGroupId}`)
-      );
-    } catch {}
-
-    const run = () => {
-      if (!cancelled) void performSilentSync();
-    };
-
-    if (!hasCachedTasks) {
-      run();
-    } else if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-      idleId = (window as any).requestIdleCallback(run, { timeout: 1200 });
-    } else {
-      timer = setTimeout(run, 250);
-    }
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      if (idleId !== null && typeof window !== "undefined" && "cancelIdleCallback" in window) {
-        (window as any).cancelIdleCallback(idleId);
-      }
-    };
-  }, [currentGroupId, linkedEmail, performSilentSync]);
-
-
-  // 3. Періодична тиха перевірка кожні 10 хвилин, поки вкладка відкрита
-  useEffect(() => {
-    if (!currentGroupId) return;
-    const interval = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void performSilentSync();
-      }
-    }, 10 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [currentGroupId, performSilentSync]);
 
   const handleSync = useCallback(async () => {
     if (syncing) return;
     setSyncing(true);
     try {
+      if (linkedEmail && !needsRelink && currentGroupId) {
+        const quietRes = await syncClassroomQuietly(currentGroupId, weekStart);
+        if (quietRes.ok) {
+          invalidateGroupStatusCache();
+          invalidateScheduleCache();
+          showToast("Classroom оновлено!", "success");
+          return;
+        }
+        if (!quietRes.needsRelink) {
+          // If silent sync failed due to transient error, fall through to interactive auth only if needed
+          showToast("Не вдалося оновити Classroom. Спробуйте ще раз.", "error");
+          return;
+        }
+      }
+
       await requestClassroomAuth({
         groupId: currentGroupId,
         weekStart,
         onSuccess: (res, usedCode) => {
           const switchedGroup =
             currentGroupId !== null && res.group_id && currentGroupId !== res.group_id;
-          if (res?.last_synced_at) {
-            setLastSyncedAt(res.last_synced_at);
-          }
-          onSynced(
+          onSyncedRef.current(
             res.group_id ?? currentGroupId,
             res.personal_tasks ?? res.tasks,
             res.last_synced_at,
@@ -221,7 +84,7 @@ export function ClassroomSyncButton({
     } finally {
       setSyncing(false);
     }
-  }, [syncing, currentGroupId, weekStart, onSynced, showToast]);
+  }, [syncing, linkedEmail, needsRelink, currentGroupId, weekStart, showToast]);
 
   useEffect(() => {
     if (!listenGlobalTrigger) return;

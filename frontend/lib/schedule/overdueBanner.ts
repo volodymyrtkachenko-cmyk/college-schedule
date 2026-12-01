@@ -1,3 +1,4 @@
+import { recordOverdueDismissalClientState } from "../classroomClientState";
 import { extractClassroomTaskKey } from "../classroomTaskFilter";
 import { formatKyivDateIso } from "../date";
 import { normalizeSubjectName } from "../format";
@@ -212,6 +213,12 @@ export function saveOverdueBannerDismissal({
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(OVERDUE_BANNER_STORAGE_KEY, JSON.stringify(next));
+      recordOverdueDismissalClientState(window.localStorage, {
+        scopeKey,
+        dateIso: todayKyivIso,
+        keys: next.taskIds,
+      });
+      window.dispatchEvent(new Event("classroom-client-state-dirty"));
       window.dispatchEvent(new Event(OVERDUE_BANNER_SYNC_EVENT));
     } catch {}
   }

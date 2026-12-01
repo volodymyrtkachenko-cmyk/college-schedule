@@ -1,5 +1,7 @@
+import hashlib
 import os
 import re
+import time as _time
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -69,6 +71,25 @@ def _sanitize_error_msg(msg: str) -> str:
     return cleaned[:400]
 
 
+_ACCESS_TOKEN_CACHE: dict[str, tuple[float, str]] = {}
+_ACCESS_TOKEN_CACHE_TTL = 3000.0  # 50 minutes
+_ACCESS_TOKEN_CACHE_MAX = 512
+
+
+def _access_token_cache_key(client_id: str, plain_rt: str) -> str:
+    return hashlib.sha256(f"{client_id}:{plain_rt}".encode("utf-8")).hexdigest()
+
+
+def invalidate_cached_access_token(refresh_token: Optional[str]) -> None:
+    if not refresh_token:
+        return
+    plain_rt, _ = decrypt_token_detailed(refresh_token)
+    if not plain_rt:
+        return
+    client_id = get_google_client_id() or ""
+    _ACCESS_TOKEN_CACHE.pop(_access_token_cache_key(client_id, plain_rt), None)
+
+
 async def _refresh_google_token_detailed(refresh_token: str) -> tuple[Optional[str], Optional[str], Optional[int]]:
     """Returns (access_token, error_code_or_msg, status_code)."""
     plain_rt, decrypt_status = decrypt_token_detailed(refresh_token)
@@ -82,6 +103,13 @@ async def _refresh_google_token_detailed(refresh_token: str) -> tuple[Optional[s
     client_secret = get_google_client_secret()
     if not client_secret:
         return None, "missing_client_secret", 400
+
+    cache_key = _access_token_cache_key(client_id, plain_rt)
+    now_mono = _time.monotonic()
+    cached = _ACCESS_TOKEN_CACHE.get(cache_key)
+    if cached is not None and (now_mono - cached[0]) < _ACCESS_TOKEN_CACHE_TTL:
+        return cached[1], None, 200
+
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
@@ -94,7 +122,13 @@ async def _refresh_google_token_detailed(refresh_token: str) -> tuple[Optional[s
                 },
             )
             if resp.status_code == 200:
-                return resp.json().get("access_token"), None, 200
+                acc_tok = resp.json().get("access_token")
+                if acc_tok:
+                    if len(_ACCESS_TOKEN_CACHE) >= _ACCESS_TOKEN_CACHE_MAX:
+                        oldest_k = min(_ACCESS_TOKEN_CACHE, key=lambda k: _ACCESS_TOKEN_CACHE[k][0])
+                        _ACCESS_TOKEN_CACHE.pop(oldest_k, None)
+                    _ACCESS_TOKEN_CACHE[cache_key] = (now_mono, acc_tok)
+                return acc_tok, None, 200
             try:
                 err_data = resp.json()
                 err_code = err_data.get("error") or f"http_{resp.status_code}"

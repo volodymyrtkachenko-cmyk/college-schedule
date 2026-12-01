@@ -97,7 +97,7 @@ export async function fetchScheduleWeekForSsr(
 
   const data = await fetchSsrJson<ScheduleResponse[]>(
     `/api/schedule/week?${search.toString()}`,
-    3600
+    60
   );
 
   return Array.isArray(data) ? data : [];

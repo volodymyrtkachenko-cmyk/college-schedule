@@ -14,7 +14,7 @@ import {
   fetchScheduleWeekForSsr,
 } from "../../../lib/ssrApi";
 
-export const revalidate = 3600; // Оновлення кожну годину (ISR)
+export const revalidate = 60; // Оновлення кожну хвилину (ISR)
 
 const UKR_WEEKDAYS = [
   "Неділя",

@@ -104,6 +104,8 @@ export function SchedulePageClient({
     loading,
     isSlowNetwork,
     isUsingFallbackCache,
+    isCacheFresh,
+    initialFetchSettled,
     error,
   } = useSchedule(
     weekAnchorDate,
@@ -284,6 +286,7 @@ export function SchedulePageClient({
     classroomLastSyncedAt,
     formattedSyncTime,
     hasGroupTaskAccess,
+    initialClassroomReady,
     allTasks,
     sidebarTaskGroups,
     guideTaskGroups,
@@ -310,6 +313,36 @@ export function SchedulePageClient({
   const showWelcome = onboardingHydrated && !isSetupComplete && !user;
   const isPreviewContext =
     showWelcome || (!initialGroupId && !initialTeacherId && !isSetupComplete);
+
+  const [bootReady, setBootReady] = useState(() => isPreviewContext);
+  useIsomorphicLayoutEffect(() => {
+    if (bootReady) return;
+    if (isPreviewContext || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      setBootReady(true);
+      return;
+    }
+    let classroomFresh = !isLinked;
+    if (isLinked) {
+      try {
+        const ts = Number(window.localStorage.getItem("schedule:classroom_client_synced_at") || "0");
+        classroomFresh = ts > 0 && Date.now() - ts < 3 * 60 * 1000;
+      } catch {}
+    }
+    if (isCacheFresh && classroomFresh) {
+      setBootReady(true);
+    }
+  }, [bootReady, isPreviewContext, isCacheFresh, isLinked]);
+
+  useEffect(() => {
+    if (bootReady) return;
+    if (initialFetchSettled && initialClassroomReady) {
+      setBootReady(true);
+      return;
+    }
+    const timer = setTimeout(() => setBootReady(true), 1100);
+    return () => clearTimeout(timer);
+  }, [bootReady, initialFetchSettled, initialClassroomReady]);
+
   const previewCandidateWeek = initialWeek.length > 0 ? initialWeek : initialPreviewWeek;
   const blurredPreviewWeek = useMemo(
     () => (isPreviewContext ? buildBlurredPreviewWeek(weekStartStr, previewCandidateWeek) : EMPTY_SCHEDULE_WEEK),
@@ -325,7 +358,7 @@ export function SchedulePageClient({
   );
   const effectiveWeek = isPreviewContext ? blurredPreviewWeek : week;
   const effectiveDay = isPreviewContext ? blurredPreviewDay : (rawSelectedDay ?? blurredPreviewDay);
-  const effectiveLoading = isPreviewContext ? false : loading;
+  const effectiveLoading = isPreviewContext ? false : (loading || !bootReady);
   const effectiveError = isPreviewContext ? null : error;
 
   const handleMobileTasksSynced = useCallback(

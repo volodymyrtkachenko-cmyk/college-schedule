@@ -5,7 +5,7 @@ import { SITE_URL } from "../lib/site";
 import { toTeacherSlug } from "../lib/slug";
 import { fetchDirectoryForSsr, fetchScheduleWeekForSsr } from "../lib/ssrApi";
 
-export const revalidate = 1800; // Revalidate directory data for SEO every 30 minutes
+export const revalidate = 300; // Revalidate directory data for SEO every 5 minutes
 
 export const metadata: Metadata = {
   title: {

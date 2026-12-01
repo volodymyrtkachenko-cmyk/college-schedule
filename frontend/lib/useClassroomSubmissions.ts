@@ -5,6 +5,11 @@ import { api } from "./api";
 import { clearScheduleLocalStorageCache, invalidateScheduleCache } from "./hooks";
 
 import {
+  applyIncomingClientState,
+  buildOutgoingClientState,
+  recordManualDoneClientState,
+} from "./classroomClientState";
+import {
   MANUAL_DONE_STATE,
   PersonalSubmission,
   applyManualDoneOverlay,
@@ -84,6 +89,50 @@ export function getManualDoneTaskKeys(): string[] {
   }
 }
 
+let _statePushTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function scheduleClassroomStatePush(): void {
+  if (typeof window === "undefined") return;
+  if (!getLinkedEmail()) return;
+  if (typeof fetch !== "function") return;
+  if (_statePushTimer !== null) clearTimeout(_statePushTimer);
+  _statePushTimer = setTimeout(() => {
+    _statePushTimer = null;
+    const email = getLinkedEmail();
+    if (!email) return;
+    const { accessToken, googleUserId, sessionToken } = getClassroomSilentAuth();
+    const gId = getLinkedGroupId();
+    let outgoing: Record<string, any> = {};
+    try {
+      outgoing = buildOutgoingClientState(localStorage);
+    } catch {
+      return;
+    }
+    void api.classroom
+      .syncClientState({
+        group_id: gId ?? undefined,
+        google_user_id: googleUserId ?? undefined,
+        email: email !== "підключено" ? email : undefined,
+        access_token: accessToken ?? undefined,
+        session_token: sessionToken ?? undefined,
+        client_state: outgoing,
+      })
+      .then((res) => {
+        if (res?.ok && res?.client_state) {
+          const applied = applyIncomingClientState(localStorage, res.client_state);
+          if (applied.manualChanged) notifyClassroomChange();
+          if (applied.subgroupChanged || applied.hwBadgesChanged) {
+            window.dispatchEvent(new CustomEvent("schedule-settings-change", { detail: { fromSync: true } }));
+          }
+          if (applied.overdueChanged) {
+            window.dispatchEvent(new Event("schedule:overdue-banner-sync"));
+          }
+        }
+      })
+      .catch(() => {});
+  }, 150);
+}
+
 export function setTaskManualDone(
   target: { url?: string | null; id?: string | null },
   done: boolean
@@ -91,7 +140,9 @@ export function setTaskManualDone(
   if (typeof window === "undefined") return false;
   const changed = toggleManualDoneInStorage(localStorage, target, done, MANUAL_DONE_TASKS_KEY);
   if (!changed) return false;
+  recordManualDoneClientState(localStorage, target, done);
   notifyClassroomChange();
+  scheduleClassroomStatePush();
   return true;
 }
 
@@ -235,7 +286,8 @@ export function saveClassroomSyncData(
   groupId?: number | null,
   teachers?: string[] | null,
   subgroups?: number[] | null,
-  sessionToken?: string | null
+  sessionToken?: string | null,
+  clientState?: Record<string, any> | null
 ): void {
   if (typeof window === "undefined") return;
   try {
@@ -330,9 +382,20 @@ export function saveClassroomSyncData(
     }
     if (detectedSub) {
       localStorage.setItem(PERSONAL_SUBGROUP_KEY, String(detectedSub));
-      try {
-        localStorage.setItem("schedule_selected_subgroup", String(detectedSub));
-      } catch {}
+    }
+
+    let clientManualChanged = false;
+    if (clientState && typeof clientState === "object") {
+      const applied = applyIncomingClientState(localStorage, clientState, tasks);
+      clientManualChanged = applied.manualChanged;
+      if (applied.subgroupChanged || applied.hwBadgesChanged) {
+        window.dispatchEvent(
+          new CustomEvent("schedule-settings-change", { detail: { fromSync: true } })
+        );
+      }
+      if (applied.overdueChanged) {
+        window.dispatchEvent(new Event("schedule:overdue-banner-sync"));
+      }
     }
 
     const nextEmail = localStorage.getItem(LINKED_EMAIL_KEY);
@@ -345,7 +408,7 @@ export function saveClassroomSyncData(
       hadNeedsRelink || (!prevSessionToken && Boolean(nextSessionToken));
 
     // Сповіщаємо картки розкладу, якщо змінилися здані роботи, акаунт або сесія розблокувалася
-    if (tasksChanged || identityChanged || manualPruned || accessUpgraded) {
+    if (tasksChanged || identityChanged || manualPruned || accessUpgraded || clientManualChanged) {
       if (identityChanged || accessUpgraded) {
         bumpClassroomIdentityGeneration();
       }
@@ -429,6 +492,7 @@ function notifyClassroomChange() {
 if (typeof window !== "undefined") {
   subscribeClassroomUnlinkState(notifyClassroomChange);
   window.addEventListener(EVENT_NAME, notifyClassroomChange);
+  window.addEventListener("classroom-client-state-dirty", scheduleClassroomStatePush);
   window.addEventListener("storage", (e: StorageEvent) => {
     if (e.key === null || (typeof e.key === "string" && (e.key.includes("classroom") || e.key.includes("subgroup")))) {
       notifyClassroomChange();
@@ -504,7 +568,10 @@ function countNewlyServerCompletedTasks(
   return newlyCompleted;
 }
 
-export async function syncPersonalSubmissions(groupId?: number | null): Promise<boolean> {
+export async function syncPersonalSubmissions(
+  groupId?: number | null,
+  options?: { maxCacheAgeSeconds?: number }
+): Promise<boolean> {
   if (typeof window === "undefined") return false;
   const currentIdentityGen = getClassroomIdentityGeneration();
   if (_inFlightPersonalSync && _inFlightPersonalSyncGen === currentIdentityGen) {
@@ -522,6 +589,11 @@ export async function syncPersonalSubmissions(groupId?: number | null): Promise<
     if (raw) prevRawSubs = JSON.parse(raw) as Record<string, PersonalSubmission>;
   } catch {}
 
+  let outgoingClientState: Record<string, any> | undefined = undefined;
+  try {
+    outgoingClientState = buildOutgoingClientState(localStorage);
+  } catch {}
+
   _inFlightPersonalSyncGen = currentIdentityGen;
   let runSync: Promise<boolean> | null = null;
   runSync = (async () => {
@@ -532,6 +604,8 @@ export async function syncPersonalSubmissions(groupId?: number | null): Promise<
         email: email !== "підключено" ? email : undefined,
         access_token: accessToken ?? undefined,
         session_token: sessionToken ?? undefined,
+        client_state: outgoingClientState,
+        max_cache_age_seconds: options?.maxCacheAgeSeconds,
       });
 
       const currentEmailNow = getLinkedEmail();
@@ -584,8 +658,13 @@ export async function syncPersonalSubmissions(groupId?: number | null): Promise<
           resolvedGroupId,
           resolvedTeachers,
           serverSubgroups,
-          res.session_token ?? sessionToken
+          res.session_token ?? sessionToken,
+          res.client_state ?? null
         );
+
+        try {
+          localStorage.setItem("schedule:classroom_client_synced_at", String(Date.now()));
+        } catch {}
 
         if (Array.isArray(res.tasks)) {
           const targetGid = res.group_id || resolvedGroupId || gId || getLinkedGroupId();
@@ -623,4 +702,113 @@ export async function syncPersonalSubmissions(groupId?: number | null): Promise<
 
   _inFlightPersonalSync = runSync;
   return runSync;
+}
+
+export async function syncClassroomQuietly(
+  groupId?: number | null,
+  weekStart?: string
+): Promise<{
+  ok: boolean;
+  syncedChanged: boolean;
+  lastSyncedAt: string | null;
+  needsRelink: boolean;
+}> {
+  if (typeof window === "undefined") {
+    return { ok: false, syncedChanged: false, lastSyncedAt: null, needsRelink: false };
+  }
+  const email = getLinkedEmail();
+  if (!email) {
+    return { ok: false, syncedChanged: false, lastSyncedAt: null, needsRelink: false };
+  }
+  const { accessToken, googleUserId, sessionToken } = getClassroomSilentAuth();
+  if (!sessionToken && !accessToken && !googleUserId) {
+    return { ok: false, syncedChanged: false, lastSyncedAt: null, needsRelink: false };
+  }
+
+  const gId = groupId ?? getLinkedGroupId();
+  let outgoingClientState: Record<string, any> | undefined = undefined;
+  try {
+    outgoingClientState = buildOutgoingClientState(localStorage);
+  } catch {}
+
+  try {
+    const res = await api.classroom.sync({
+      group_id: gId ?? undefined,
+      week_start: weekStart,
+      quiet: true,
+      google_user_id: googleUserId ?? undefined,
+      email: email !== "підключено" ? email : undefined,
+      access_token: accessToken ?? undefined,
+      session_token: sessionToken ?? undefined,
+      client_state: outgoingClientState,
+    });
+
+    if (res?.needs_relink) {
+      setClassroomNeedsRelink(true, res.reason_code || "token_refresh_failed");
+      return { ok: false, syncedChanged: false, lastSyncedAt: null, needsRelink: true };
+    }
+    if (!res || typeof res.group_id !== "number") {
+      return { ok: false, syncedChanged: false, lastSyncedAt: null, needsRelink: false };
+    }
+
+    const personalTasks = Array.isArray(res?.personal_tasks)
+      ? res.personal_tasks
+      : Array.isArray(res?.tasks)
+        ? res.tasks
+        : undefined;
+    const personalTeachers = [
+      ...(res?.synced_teacher_names || []),
+      ...(res?.synced_teacher_tokens || []),
+    ];
+    const targetGid = res?.group_id ?? gId ?? null;
+
+    saveClassroomSyncData(
+      res?.user_email || email,
+      personalTasks,
+      res?.access_token ?? accessToken,
+      null,
+      res?.google_user_id ?? googleUserId,
+      targetGid,
+      personalTeachers,
+      res?.synced_subgroups ?? null,
+      res?.session_token ?? sessionToken,
+      res?.client_state ?? null
+    );
+
+    try {
+      localStorage.setItem("schedule:classroom_client_synced_at", String(Date.now()));
+      if (personalTasks) {
+        localStorage.setItem("schedule:classroom_tasks", JSON.stringify(personalTasks));
+      }
+      if (targetGid) {
+        if (Array.isArray(res?.tasks)) {
+          localStorage.setItem(`schedule:classroom_group_tasks:${targetGid}`, JSON.stringify(res.tasks));
+        }
+        if (res?.last_synced_at) {
+          localStorage.setItem(`schedule:last_synced_at:${targetGid}`, String(res.last_synced_at));
+        }
+      }
+      if (personalTasks) {
+        window.dispatchEvent(
+          new CustomEvent("classroom-tasks-synced", {
+            detail: {
+              groupId: targetGid,
+              tasks: personalTasks,
+              replace: true,
+              lastSyncedAt: res?.last_synced_at ?? null,
+            },
+          })
+        );
+      }
+    } catch {}
+
+    return {
+      ok: true,
+      syncedChanged: Boolean((res?.synced_links ?? 0) > 0 || (res?.synced_tasks ?? 0) > 0),
+      lastSyncedAt: res?.last_synced_at ?? null,
+      needsRelink: false,
+    };
+  } catch {
+    return { ok: false, syncedChanged: false, lastSyncedAt: null, needsRelink: false };
+  }
 }

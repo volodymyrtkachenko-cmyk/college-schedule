@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ScheduleResponse, api } from "../../lib/api";
+import { ScheduleResponse, api, invalidateGroupStatusCache } from "../../lib/api";
 import { requestClassroomAuth } from "../../lib/classroomAuth";
-import { pruneGroupAuxiliaryCaches } from "../../lib/hooks";
+import { invalidateScheduleCache, pruneGroupAuxiliaryCaches } from "../../lib/hooks";
 import { KYIV_DATE_FMT, KYIV_TIME_FMT, formatKyivDateIso, getKyivInitialWeekAnchor } from "../../lib/date";
 import {
   aggregateClassroomTasks,
@@ -14,6 +14,7 @@ import {
   consumePendingClassroomReturn,
   getClassroomSilentAuth,
   setClassroomNeedsRelink,
+  syncClassroomQuietly,
   syncPersonalSubmissions,
   useClassroomSubmissions,
 } from "../../lib/useClassroomSubmissions";
@@ -229,30 +230,87 @@ export function useScheduleDataFetch({
 
   const currentGroupIdRef = useRef<number | null>(groupId);
   currentGroupIdRef.current = groupId;
+  const lastKnownSyncAtRef = useRef<Map<number, string>>(new Map());
+  const [initialClassroomReady, setInitialClassroomReady] = useState(false);
+
+  const checkAndRefreshScheduleIfUpdated = useCallback((gid: number, incomingSyncAt?: string | null) => {
+    if (!incomingSyncAt || typeof window === "undefined") return;
+    let prevKnown = lastKnownSyncAtRef.current.get(gid) ?? null;
+    if (!prevKnown) {
+      try {
+        prevKnown = localStorage.getItem(`schedule:last_synced_at:${gid}`);
+      } catch {}
+    }
+    lastKnownSyncAtRef.current.set(gid, incomingSyncAt);
+    try {
+      localStorage.setItem(`schedule:last_synced_at:${gid}`, incomingSyncAt);
+    } catch {}
+    if (prevKnown && prevKnown !== incomingSyncAt) {
+      invalidateScheduleCache();
+    }
+  }, []);
+
+  const pollTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const clearPollTimers = useCallback(() => {
+    for (const t of pollTimersRef.current) clearTimeout(t);
+    pollTimersRef.current = [];
+  }, []);
 
   const fetchClassroomTasks = useCallback(
-    async (gid: number) => {
+    async (gid: number, options?: { forceLivePersonal?: boolean }) => {
       const reqGen = accessGenerationRef.current;
       let groupFallbackTasks: any[] = [];
       let linkedAfterStatus = isLinkedToGroup(gid);
-      try {
-        const res = await api.classroom.groupStatus(gid);
-        if (reqGen !== accessGenerationRef.current || currentGroupIdRef.current !== gid) return;
-        if (Array.isArray(res?.tasks) && res.tasks.length > 0) {
+
+      const statusPromise = api.classroom.groupStatus(gid).catch(() => null);
+
+      let personalPromise: Promise<boolean> = Promise.resolve(false);
+      if (isLinked && currentGroupIdRef.current === gid) {
+        if (linkedAfterStatus && !options?.forceLivePersonal) {
+          let lastSyncedIso: string | null = null;
+          try {
+            lastSyncedIso = localStorage.getItem(`schedule:last_synced_at:${gid}`);
+          } catch {}
+          const lastMs = lastSyncedIso ? Date.parse(lastSyncedIso) : 0;
+          const isGroupSyncStale = !Number.isFinite(lastMs) || lastMs <= 0 || Date.now() - lastMs >= 120_000;
+          if (isGroupSyncStale) {
+            personalPromise = syncClassroomQuietly(gid, weekStartStr).then(async (qRes) => {
+              if (qRes.ok) {
+                if (qRes.lastSyncedAt) checkAndRefreshScheduleIfUpdated(gid, qRes.lastSyncedAt);
+                if (qRes.syncedChanged) invalidateScheduleCache();
+                return true;
+              }
+              if (qRes.needsRelink) return false;
+              return syncPersonalSubmissions(gid);
+            });
+          } else {
+            personalPromise = syncPersonalSubmissions(gid, { maxCacheAgeSeconds: 45 });
+          }
+        } else {
+          personalPromise = syncPersonalSubmissions(gid);
+        }
+      }
+
+      const [res, personalOk] = await Promise.all([statusPromise, personalPromise]);
+      if (reqGen !== accessGenerationRef.current || currentGroupIdRef.current !== gid) return;
+
+      if (res) {
+        if (Array.isArray(res.tasks) && res.tasks.length > 0) {
           groupFallbackTasks = res.tasks;
           try {
             localStorage.setItem(`schedule:classroom_group_tasks:${gid}`, JSON.stringify(res.tasks));
             pruneGroupAuxiliaryCaches([gid]);
           } catch {}
         }
-        if (res?.last_synced_at) {
+        if (res.last_synced_at) {
           setClassroomLastSyncedAt(res.last_synced_at);
+          checkAndRefreshScheduleIfUpdated(gid, res.last_synced_at);
           const prevMem = tasksMemoryCache.get(gid);
           if (prevMem) {
             tasksMemoryCache.set(gid, { tasks: prevMem.tasks, lastSyncedAt: res.last_synced_at });
           }
         }
-        if (isLinked && res && res.requires_auth === false && !linkedAfterStatus) {
+        if (isLinked && res.requires_auth === false && !linkedAfterStatus) {
           linkedAfterStatus = true;
           try {
             localStorage.setItem("schedule:classroom_linked_group_id", String(gid));
@@ -261,7 +319,6 @@ export function useScheduleDataFetch({
           } catch {}
         } else if (
           isLinked &&
-          res &&
           res.requires_auth === true &&
           isLinkedToGroup(gid) &&
           !getClassroomSilentAuth().sessionToken
@@ -273,37 +330,57 @@ export function useScheduleDataFetch({
             const merged = mergeTasksLists(prev, groupFallbackTasks);
             tasksMemoryCache.set(gid, {
               tasks: merged,
-              lastSyncedAt: res?.last_synced_at ?? null,
+              lastSyncedAt: res.last_synced_at ?? null,
             });
             return merged;
           });
         }
-      } catch {
-        // Ignore background fetch error
-      }
-      if (isLinked && currentGroupIdRef.current === gid) {
-        const postSyncGen = accessGenerationRef.current;
-        const personalOk = await syncPersonalSubmissions(gid);
-        if (postSyncGen !== accessGenerationRef.current || currentGroupIdRef.current !== gid) return;
-        if (!personalOk && groupFallbackTasks.length > 0) {
-          const hasLocalPersonal = readCachedGroupTasks(gid).length > 0;
-          if (!hasLocalPersonal) {
-            setClassroomTasks((prev) => {
-              const merged = prev.length > 0 ? mergeTasksLists(prev, groupFallbackTasks) : groupFallbackTasks;
-              tasksMemoryCache.set(gid, {
-                tasks: merged,
-                lastSyncedAt: classroomLastSyncedAtRef.current,
-              });
-              return merged;
-            });
+
+        if ((res as any).sync_in_progress && pollTimersRef.current.length === 0) {
+          for (const delayMs of [2200, 5000]) {
+            const timerId = setTimeout(() => {
+              if (reqGen !== accessGenerationRef.current || currentGroupIdRef.current !== gid) return;
+              invalidateGroupStatusCache();
+              void api.classroom
+                .groupStatus(gid)
+                .then((pollRes) => {
+                  if (!pollRes || reqGen !== accessGenerationRef.current || currentGroupIdRef.current !== gid) return;
+                  if (pollRes.last_synced_at) {
+                    setClassroomLastSyncedAt(pollRes.last_synced_at);
+                    checkAndRefreshScheduleIfUpdated(gid, pollRes.last_synced_at);
+                  }
+                  if (!(pollRes as any).sync_in_progress) {
+                    clearPollTimers();
+                    invalidateScheduleCache();
+                  }
+                })
+                .catch(() => {});
+            }, delayMs);
+            pollTimersRef.current.push(timerId);
           }
         }
       }
+
+      if (isLinked && currentGroupIdRef.current === gid && !personalOk && groupFallbackTasks.length > 0) {
+        const hasLocalPersonal = readCachedGroupTasks(gid).length > 0;
+        if (!hasLocalPersonal) {
+          setClassroomTasks((prev) => {
+            const merged = prev.length > 0 ? mergeTasksLists(prev, groupFallbackTasks) : groupFallbackTasks;
+            tasksMemoryCache.set(gid, {
+              tasks: merged,
+              lastSyncedAt: classroomLastSyncedAtRef.current,
+            });
+            return merged;
+          });
+        }
+      }
+      setInitialClassroomReady(true);
     },
-    [isLinked, isLinkedToGroup, readCachedGroupTasks]
+    [isLinked, isLinkedToGroup, readCachedGroupTasks, weekStartStr, checkAndRefreshScheduleIfUpdated, clearPollTimers]
   );
 
   useEffect(() => {
+    clearPollTimers();
     if (groupId) {
       const mem = tasksMemoryCache.get(groupId);
       const cached = mem ? mem.tasks : readCachedGroupTasks(groupId);
@@ -311,31 +388,18 @@ export function useScheduleDataFetch({
         tasksMemoryCache.set(groupId, { tasks: cached, lastSyncedAt: null });
         setClassroomTasks(cached);
       }
-      if (cached.length === 0) {
-        void fetchClassroomTasks(groupId);
-        return;
-      }
-
-      let idleId: number | null = null;
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      const run = () => {
-        void fetchClassroomTasks(groupId);
-      };
-      if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-        idleId = (window as any).requestIdleCallback(run, { timeout: 900 });
-      } else {
-        timer = setTimeout(run, 250);
-      }
+      void fetchClassroomTasks(groupId);
       return () => {
-        if (timer) clearTimeout(timer);
-        if (idleId !== null && typeof window !== "undefined" && "cancelIdleCallback" in window) {
-          (window as any).cancelIdleCallback(idleId);
-        }
+        clearPollTimers();
       };
     }
     setClassroomTasks([]);
     setClassroomLastSyncedAt(null);
-  }, [groupId, readCachedGroupTasks, fetchClassroomTasks]);
+    setInitialClassroomReady(true);
+    return () => {
+      clearPollTimers();
+    };
+  }, [groupId, readCachedGroupTasks, fetchClassroomTasks, clearPollTimers]);
 
   useEffect(() => {
     let lastClassroomVisibilitySync = 0;
@@ -354,15 +418,26 @@ export function useScheduleDataFetch({
         });
         return;
       }
-      const minIntervalMs = isLinked ? 20_000 : 60_000;
+      const minIntervalMs = isLinked ? 15_000 : 45_000;
       if (now - lastClassroomVisibilitySync >= minIntervalMs) {
         lastClassroomVisibilitySync = now;
-        void fetchClassroomTasks(groupId);
+        void fetchClassroomTasks(groupId, { forceLivePersonal: isLinked });
       }
     };
+    const liveInterval =
+      typeof globalThis.setInterval === "function"
+        ? globalThis.setInterval(() => {
+            if (typeof document !== "undefined" && document.visibilityState === "visible" && groupId) {
+              void fetchClassroomTasks(groupId, { forceLivePersonal: isLinked });
+            }
+          }, 120_000)
+        : null;
     document.addEventListener("visibilitychange", handleResumeSync);
     window.addEventListener("focus", handleResumeSync);
     return () => {
+      if (liveInterval !== null && typeof globalThis.clearInterval === "function") {
+        globalThis.clearInterval(liveInterval);
+      }
       document.removeEventListener("visibilitychange", handleResumeSync);
       window.removeEventListener("focus", handleResumeSync);
     };
@@ -484,6 +559,7 @@ export function useScheduleDataFetch({
     classroomLastSyncedAt,
     formattedSyncTime,
     hasGroupTaskAccess,
+    initialClassroomReady,
     allTasks,
     sidebarTaskGroups,
     guideTaskGroups: sidebarTaskGroups,

@@ -1,6 +1,8 @@
 "use client";
 
 import { useSyncExternalStore, useCallback } from "react";
+import { recordHwBadgesClientState, recordSubgroupClientState } from "./classroomClientState";
+import { scheduleClassroomStatePush } from "./useClassroomSubmissions";
 
 export interface UserSettings {
   showHomeworkBadges: boolean;
@@ -81,6 +83,12 @@ if (typeof window !== "undefined") {
       notifySettingsChange();
     }
   });
+  window.addEventListener(SETTINGS_CHANGE_EVENT, (e: Event) => {
+    const detail = (e as CustomEvent<{ fromSync?: boolean }>)?.detail;
+    if (detail?.fromSync) {
+      notifySettingsChange();
+    }
+  });
 }
 
 function subscribeSettings(cb: () => void) {
@@ -105,12 +113,16 @@ export function useUserSettings() {
     try {
       if (key === "showHomeworkBadges") {
         localStorage.setItem(HW_BADGES_KEY, String(value));
+        recordHwBadgesClientState(localStorage, Boolean(value));
+        scheduleClassroomStatePush();
       } else if (key === "defaultSubgroup") {
         if (value === null) {
           localStorage.removeItem(SUBGROUP_KEY);
         } else {
           localStorage.setItem(SUBGROUP_KEY, String(value));
         }
+        recordSubgroupClientState(localStorage, value as 1 | 2 | "all" | null);
+        scheduleClassroomStatePush();
       } else if (key === "defaultViewDesktop") {
         localStorage.setItem(VIEW_DESKTOP_KEY, String(value));
       }

@@ -87,6 +87,8 @@ export const classroomApi = {
           email?: string;
           group_id?: number;
           week_start?: string;
+          quiet?: boolean;
+          client_state?: Record<string, any>;
         },
     groupId?: number,
   ) => {
@@ -110,9 +112,14 @@ export const classroomApi = {
       access_token?: string | null;
       refresh_token?: string | null;
       session_token?: string | null;
+      client_state?: Record<string, any> | null;
       synced_links: number;
       synced_tasks: number;
       synced_students: number;
+      synced_teacher_names?: string[];
+      synced_teacher_tokens?: string[];
+      synced_subgroups?: number[];
+      personal_tasks?: Array<any>;
       unmapped_tasks?: Array<{ title: string; due_date: string | null; reason: string }>;
       tasks?: Array<{
         id: string;
@@ -128,11 +135,28 @@ export const classroomApi = {
         brief?: RawTaskBrief | null;
       }>;
       needs_reconnect?: boolean;
+      needs_relink?: boolean;
+      reason_code?: string;
     }>("/api/classroom/sync", {
       method: "POST",
       body: JSON.stringify(body),
     });
   },
+  syncClientState: (payload: {
+    group_id?: number;
+    google_user_id?: string | null;
+    email?: string | null;
+    access_token?: string | null;
+    session_token?: string | null;
+    client_state: Record<string, any>;
+  }) =>
+    rawRequest<{
+      ok: boolean;
+      client_state: Record<string, any>;
+    }>("/api/classroom/client-state", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   disconnect: (payload: {
     group_id?: number;
     google_user_id?: string | null;
@@ -155,6 +179,8 @@ export const classroomApi = {
     access_token?: string | null;
     refresh_token?: string | null;
     session_token?: string | null;
+    client_state?: Record<string, any> | null;
+    max_cache_age_seconds?: number;
   }) => {
     let validLocalAccess: string | undefined = undefined;
     let storedSessionToken: string | undefined = undefined;
@@ -183,6 +209,10 @@ export const classroomApi = {
       access_token: payload?.access_token ?? validLocalAccess,
       refresh_token: payload?.refresh_token ?? undefined,
       session_token: payload?.session_token ?? storedSessionToken,
+      ...(payload?.client_state ? { client_state: payload.client_state } : {}),
+      ...(payload?.max_cache_age_seconds != null
+        ? { max_cache_age_seconds: payload.max_cache_age_seconds }
+        : {}),
     };
     return rawRequest<{
       connected: boolean;
@@ -214,9 +244,11 @@ export const classroomApi = {
       last_synced_at?: string | null;
       access_token?: string | null;
       session_token?: string | null;
+      client_state?: Record<string, any> | null;
       updated_at?: string;
       needs_relink?: boolean;
       reason_code?: string;
+      cached?: boolean;
     }>("/api/classroom/user-submissions", {
       method: "POST",
       body: JSON.stringify(body),
