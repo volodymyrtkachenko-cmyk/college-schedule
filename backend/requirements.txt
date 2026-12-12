@@ -15,4 +15,4 @@ ortools==9.15.6755
 selectolax==0.4.13
 cryptography>=42.0.0
 tzdata
-
+pywebpush==2.5.0

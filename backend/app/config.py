@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     auto_import_enabled: bool = True
     auto_import_interval_minutes: int = 30
     classroom_sync_interval_minutes: int = 10
+    vapid_private_key: str = ""
+    vapid_subject: str = ""
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
 

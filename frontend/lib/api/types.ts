@@ -147,6 +147,7 @@ export interface SchedulePeriodInfo {
 }
 
 export interface ScheduleResponse {
+  estimatedFrom?: string;
   date: string;
   week_type: WeekType;
   lessons: Lesson[];

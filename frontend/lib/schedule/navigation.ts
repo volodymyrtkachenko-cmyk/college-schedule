@@ -107,9 +107,13 @@ export function computeCurrentWeekNumber(
 ): number | null {
   if (!semesterStart) return null;
   const anchorIso = formatKyivDateIso(weekAnchorDate);
-  const startIso = parseCalendarDateIso(semesterStart)
-    ? semesterStart.trim()
-    : formatKyivDateIso(new Date(semesterStart));
+  let startIso = semesterStart.trim();
+  if (!parseCalendarDateIso(startIso)) {
+    // Older cache entries may contain a timestamp instead of a calendar date.
+    const timestamp = new Date(startIso);
+    if (!startIso.includes("T") || !Number.isFinite(timestamp.getTime())) return null;
+    startIso = formatKyivDateIso(timestamp);
+  }
   const diffWeeks = diffCalendarWeeks(anchorIso, startIso) + 1;
   return diffWeeks > 0 ? diffWeeks : null;
 }

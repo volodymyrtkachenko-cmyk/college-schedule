@@ -14,6 +14,7 @@ import {
   calendarDateIsoToUtcDate,
   diffCalendarWeeks,
   getCalendarWeekdayMon0,
+  parseCalendarDateIso,
 } from "./calendarDate";
 import { formatKyivDateIso } from "./date";
 import { checkScheduleHasSubgroups, extractSubgroupTeacherHints } from "./format";
@@ -90,6 +91,7 @@ function pruneOldScheduleCache(targetKey: string, maxWeeksToKeep = 6) {
       const toRemove = entries.slice(0, entries.length - maxWeeksToKeep);
       for (const item of toRemove) {
         window.localStorage.removeItem(item.key);
+        window.localStorage.removeItem(`schedule:fetched_at:${item.key}`);
       }
     }
   } catch {}
@@ -192,6 +194,7 @@ export function useOnlineStatus() {
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
+const EMPTY_DIRECTORY: import("./api").ReferenceRecord[] = [];
 const EMPTY_SCHEDULE_WEEK: ScheduleResponse[] = [];
 
 type CachedWeekSnapshot =
@@ -285,6 +288,8 @@ function findFallbackScheduleFromStorage(params: {
       }
     }
 
+    // Never present a remapped week as editable lessons in the admin view.
+    if (includeCancelled) return null;
     const prefix = `schedule:week:${targetKey}:`;
     let bestDate = "";
     let bestRaw: string | null = null;
@@ -325,7 +330,7 @@ function findFallbackScheduleFromStorage(params: {
           const safeLessons = isSameWeek
             ? dayItem.lessons
             : (dayItem.lessons || [])
-                .filter((l) => !l.is_replacement)
+                .filter((l) => !l.is_replacement && !l.is_cancelled && !l.event_type && !l.moved_to_date)
                 .map((l) => {
                   if (!l.note || !l.note.includes("[TASK")) return l;
                   const cleanedNote = l.note
@@ -337,6 +342,7 @@ function findFallbackScheduleFromStorage(params: {
                 });
           return {
             ...dayItem,
+            estimatedFrom: isSameWeek ? undefined : dayItem.date,
             date: mappedIso,
             lessons: safeLessons,
           };
@@ -458,8 +464,8 @@ function resolveCachedScheduleSnapshot(params: {
 export function useSchedule(
   weekAnchorDate: Date,
   includeCancelled = false,
-  initialGroups: import("./api").ReferenceRecord[] = [],
-  initialTeachers: import("./api").ReferenceRecord[] = [],
+  initialGroups: import("./api").ReferenceRecord[] = EMPTY_DIRECTORY,
+  initialTeachers: import("./api").ReferenceRecord[] = EMPTY_DIRECTORY,
   initialGroupId?: number | null,
   initialTeacherId?: number | null,
   initialMode?: "student" | "teacher",
@@ -605,7 +611,7 @@ export function useSchedule(
       }
 
       const savedSem = window.localStorage.getItem("schedule:semesterStart");
-      if (savedSem) setSemesterStart(savedSem);
+      if (parseCalendarDateIso(savedSem)) setSemesterStart(savedSem);
 
       const uid = window.localStorage.getItem("schedule:classroom_google_user_id") || "";
       const email = window.localStorage.getItem("schedule:classroom_linked_email") || "";
@@ -820,7 +826,7 @@ export function useSchedule(
         (window as any).cancelIdleCallback(idleId);
       }
     };
-  }, [initialGroupId, initialTeacherId, initialMode, user]);
+  }, [initialGroupId, initialTeacherId, initialMode, initialGroups, initialTeachers, includeCancelled, user]);
 
   const toggleMode = (newMode: "student" | "teacher") => {
     setMode(newMode);
@@ -931,6 +937,10 @@ export function useSchedule(
     const scheduleAdjacentPrefetch = () => {
       if (includeCancelled) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (typeof navigator !== "undefined") {
+        const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+        if (connection?.saveData || connection?.effectiveType?.includes("2g")) return;
+      }
       if (prefetchTimer !== null) clearTimeout(prefetchTimer);
       prefetchTimer = setTimeout(() => {
         prefetchTimer = null;
@@ -946,6 +956,10 @@ export function useSchedule(
             dateKey: adjDateKey,
             includeCancelled,
           });
+          try {
+            const fetched = Number(window.localStorage.getItem(`schedule:fetched_at:${adjKeys.weekKey}`));
+            if (fetched && Date.now() - fetched < CACHE_TTL && window.localStorage.getItem(adjKeys.weekKey)) continue;
+          } catch {}
           const cachedMem = memoryCache.get(adjKeys.memKey);
           if (cachedMem && Date.now() - cachedMem.time < CACHE_TTL) {
             continue;
@@ -1176,17 +1190,23 @@ export function useSchedule(
       window.removeEventListener("focus", handleVisibilityOrOnline);
       window.removeEventListener("online", handleVisibilityOrOnline);
     };
-  }, [isSetupComplete, mode, activeTargetId, weekAnchorDate, includeCancelled]);
+  }, [
+    isSetupComplete, mode, groupId, teacherId, weekAnchorDate, includeCancelled, user,
+    groups.length, teachers.length, initialMode, initialGroupId, initialTeacherId,
+    initialSeedToday, initialWeek, initialWeekJson, initialWeekStartIso,
+  ]);
 
   useEffect(() => {
     let active = true;
-    const cachedSemesterStart = window.localStorage.getItem("schedule:semesterStart");
+    const storedStart = window.localStorage.getItem("schedule:semesterStart");
+    const cachedSemesterStart = parseCalendarDateIso(storedStart) ? storedStart : null;
     if (cachedSemesterStart) setSemesterStart(cachedSemesterStart);
 
     const fetchSemesterStart = () => {
       api.settings
         .semesterStart()
         .then((setting) => {
+          if (typeof setting?.value !== "string" || !parseCalendarDateIso(setting.value)) return;
           if (active && setting.value !== cachedSemesterStart) {
             setSemesterStart(setting.value);
           }

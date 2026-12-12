@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useRef } from "react";
 import { FullTaskItem } from "./MobileTasksView";
+import { GradeTrend } from "./GradeTrend";
 import { useGradesSummary, GradeItem, SubjectSummary } from "../lib/useGradesSummary";
 import { useRetargetableHeight } from "../lib/useRetargetableHeight";
 import { BarChartIcon, CloseIcon, UserCheckIcon } from "./ui/Icons";
@@ -281,6 +282,8 @@ export function GradesView({ tasks, isLinked, groupId, onSyncClassroom, onOpenSu
           </div>
         )}
       </section>
+
+      {isLinked && <GradeTrend subjects={subjects} />}
 
       {/* Classroom Unlinked Notice if not logged in */}
       {!isLinked && (

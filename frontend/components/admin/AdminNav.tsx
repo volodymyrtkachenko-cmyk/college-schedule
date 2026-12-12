@@ -1,5 +1,6 @@
 "use client";
 
+import { adminNavigation, type AdminDestination } from "../../lib/admin/navigation";
 import Link from "next/link";
 import { useAuth } from "../../lib/auth";
 import { useEffect, useRef, useState } from "react";
@@ -185,16 +186,20 @@ function UsersIcon({ className = "w-4 h-4" }: { className?: string }) {
   );
 }
 
+const navigationIcons: Record<AdminDestination, typeof ScheduleIcon> = {
+  schedule: ScheduleIcon, versions: VersionsIcon, "learning-mode": CalendarRangeIcon,
+  periods: CalendarRangeIcon, curriculum: CurriculumIcon, constraints: ConstraintsIcon,
+  generator: PlayGeneratorIcon, import: ImportIcon, groups: GroupsIcon, teachers: TeachersIcon,
+  subjects: SubjectsIcon, faculties: FacultiesIcon, users: UsersIcon,
+};
+
 export function AdminNav({ active }: { active: string }) {
   const { user, logout } = useAuth();
   const shouldReduceMotion = useReducedMotion();
   const [online, setOnline] = useState<number | null>(null);
-  const [metrics, setMetrics] = useState<any>(null);
-  const [onlineExpanded, setOnlineExpanded] = useState(false);
-  const [anomalyDraftsCount, setAnomalyDraftsCount] = useState<number>(0);
-  const [generatorExpanded, setGeneratorExpanded] = useState(
-    ["curriculum", "constraints", "generator"].includes(active)
-  );
+  const [query, setQuery] = useState("");
+  const sections = adminNavigation(user?.role, user?.role === "admin" ? query : "");
+  const [anomalyDraftsCount, setAnomalyDraftsCount] = useState(0);
 
   // Responsive Drawer state for mobile (< 1024px)
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -277,7 +282,6 @@ export function AdminNav({ active }: { active: string }) {
         if (res.ok) {
           const data = await res.json();
           setOnline(data.online);
-          setMetrics(data);
         }
       } catch {
         // fail silently
@@ -393,188 +397,50 @@ export function AdminNav({ active }: { active: string }) {
             </div>
           </div>
 
-          {/* Group 1: РОЗКЛАД */}
-          <div>
-            <div className="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-sys-text-muted">
-              Розклад
-            </div>
-            <div className="space-y-1">
-              <Link
-                href="/admin?resource=schedule"
-                onClick={() => setDrawerOpen(false)}
-                aria-current={active === "schedule" ? "page" : undefined}
-                className={linkClass(active === "schedule")}
-              >
-                <ScheduleIcon className="w-4 h-4 shrink-0 text-current" />
-                <span className="truncate">Сітка розкладу</span>
-              </Link>
-
-              {user?.role === "editor" && (
-                <Link
-                  href="/admin?resource=groups"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "groups" ? "page" : undefined}
-                  className={linkClass(active === "groups")}
-                >
-                  <GroupsIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Групи</span>
-                </Link>
-              )}
-
-              {user?.role === "admin" && (
-                <>
-                  <Link
-                    href="/admin?resource=versions"
-                    onClick={() => setDrawerOpen(false)}
-                    aria-current={active === "versions" || active === "semester" ? "page" : undefined}
-                    className={linkClass(active === "versions" || active === "semester")}
-                  >
-                    <VersionsIcon className="w-4 h-4 shrink-0 text-current" />
-                    <span className="truncate">Версії та семестри</span>
-                  </Link>
-
-                  <Link
-                    href="/admin?resource=learning-mode"
-                    onClick={() => setDrawerOpen(false)}
-                    aria-current={active === "learning-mode" ? "page" : undefined}
-                    className={linkClass(active === "learning-mode")}
-                  >
-                    <CalendarRangeIcon className="w-4 h-4 shrink-0 text-current" />
-                    <span className="truncate">Режим навчання</span>
-                  </Link>
-
-                  <Link
-                    href="/admin?resource=periods"
-                    onClick={() => setDrawerOpen(false)}
-                    aria-current={active === "periods" ? "page" : undefined}
-                    className={linkClass(active === "periods")}
-                    title="Графік процесу (Практики, канікули, сесії)"
-                  >
-                    <CalendarRangeIcon className="w-4 h-4 shrink-0 text-current" />
-                    <span className="truncate">Графік процесу</span>
-                  </Link>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Group 2: АВТОМАТИЗАЦІЯ */}
           {user?.role === "admin" && (
-            <div>
-              <div className="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-sys-text-muted">
-                Автоматизація
-              </div>
-              <div className="space-y-1">
-                <Link
-                  href="/admin?resource=curriculum"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "curriculum" ? "page" : undefined}
-                  className={linkClass(active === "curriculum")}
-                >
-                  <CurriculumIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Навантаження</span>
-                </Link>
-
-                <Link
-                  href="/admin?resource=constraints"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "constraints" ? "page" : undefined}
-                  className={linkClass(active === "constraints")}
-                >
-                  <ConstraintsIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Обмеження викладачів</span>
-                </Link>
-
-                <Link
-                  href="/admin?resource=generator"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "generator" ? "page" : undefined}
-                  className={linkClass(active === "generator")}
-                >
-                  <PlayGeneratorIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Генерація розкладу</span>
-                </Link>
-
-                <Link
-                  href="/admin?resource=import"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "import" ? "page" : undefined}
-                  className={linkClass(active === "import")}
-                >
-                  <ImportIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Імпорт з КРЕ</span>
-                  {anomalyDraftsCount > 0 && (
-                    <span
-                      className="ml-auto inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold leading-none text-white bg-rose-700 rounded-full shadow-xs shrink-0"
-                      title={`Необхідна перевірка: ${anomalyDraftsCount} аномальних чернеток`}
-                    >
-                      {anomalyDraftsCount}
-                    </span>
-                  )}
-                </Link>
-              </div>
-            </div>
+            <input type="search" placeholder="Знайти розділ…" aria-label="Пошук розділу"
+              className="w-full rounded-xl border border-sys-border px-3 py-2.5 bg-sys-bg text-base lg:text-sm"
+              value={query} onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Escape" && query) {
+                  event.stopPropagation();
+                  setQuery("");
+                }
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.currentTarget.parentElement?.querySelector<HTMLAnchorElement>("nav a")?.click();
+                }
+              }}
+            />
           )}
-
-          {/* Group 3: ДОВІДНИКИ */}
-          {user?.role === "admin" && (
-            <div>
-              <div className="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-sys-text-muted">
-                Довідники
+          <nav aria-label="Керування розкладом" className="space-y-5">
+            {!sections.length && <p role="status" className="text-sm px-2 text-sys-text-secondary">Розділів не знайдено</p>}
+            {sections.map(section => (
+              <div key={section.title}>
+                <div className="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-sys-text-muted">
+                  {section.title}
+                </div>
+                <div className="space-y-1">
+                  {section.links.map(item => {
+                    const Icon = navigationIcons[item.id];
+                    const selected = (active === "semester" ? "versions" : active) === item.id;
+                    return (
+                      <Link key={item.id} href={"/admin?resource=" + item.id}
+                        onClick={() => { setDrawerOpen(false); setQuery(""); }}
+                        aria-current={selected ? "page" : undefined}
+                        title={item.title + " · " + item.keywords} className={linkClass(selected)}>
+                        <Icon className="w-4 h-4 shrink-0 text-current" />
+                        <span>{item.title}</span>
+                        {item.id === "import" && anomalyDraftsCount > 0 && (
+                          <span className="ml-auto inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold leading-none text-white bg-rose-700 rounded-full shadow-xs shrink-0"
+                            title={"Чернетки для перевірки · " + anomalyDraftsCount}>{anomalyDraftsCount}</span>
+                        )}
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="space-y-1">
-                <Link
-                  href="/admin?resource=groups"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "groups" ? "page" : undefined}
-                  className={linkClass(active === "groups")}
-                >
-                  <GroupsIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Групи</span>
-                </Link>
-
-                <Link
-                  href="/admin?resource=teachers"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "teachers" ? "page" : undefined}
-                  className={linkClass(active === "teachers")}
-                >
-                  <TeachersIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Викладачі</span>
-                </Link>
-
-                <Link
-                  href="/admin?resource=subjects"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "subjects" ? "page" : undefined}
-                  className={linkClass(active === "subjects")}
-                >
-                  <SubjectsIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Предмети</span>
-                </Link>
-
-                <Link
-                  href="/admin?resource=faculties"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "faculties" ? "page" : undefined}
-                  className={linkClass(active === "faculties")}
-                >
-                  <FacultiesIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Спеціальності</span>
-                </Link>
-
-                <Link
-                  href="/admin?resource=users"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active === "users" ? "page" : undefined}
-                  className={linkClass(active === "users")}
-                >
-                  <UsersIcon className="w-4 h-4 shrink-0 text-current" />
-                  <span className="truncate">Користувачі</span>
-                </Link>
-              </div>
-            </div>
-          )}
+            ))}
+          </nav>
         </div>
 
         {/* Bottom Area: Compact User card + online status + Logout icon */}

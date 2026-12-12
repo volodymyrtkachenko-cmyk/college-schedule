@@ -16,7 +16,7 @@ export function cleanSingleRoom(
 ): string | null {
   const cleaned = stripRoomNoise(raw)
     .replace(/^[,/;\s]+|[,/;\s]+$/g, "")
-    .replace(/^ауд\.?\s*/i, "")
+    .replace(/^ауд(?:иторія|\.)?\s*/i, "")
     .trim();
   if (!cleaned || cleaned === "-" || cleaned === "—" || cleaned === "–") {
     return null;

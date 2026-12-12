@@ -76,31 +76,35 @@ export function DayTimeline({ day, audience, jumpTarget, onJumpComplete }: DayTi
   const end = clock(slots[slots.length - 1].end);
 
   return (
-    <div ref={root} className="mb-3 rounded-2xl border border-sys-accent/25 bg-sys-card bg-gradient-to-br from-sys-accent/10 via-transparent to-transparent px-3 pt-3 pb-1.5 shadow-sm sm:px-5 sm:pt-4 sm:pb-2">
-      <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-semibold">
-        <span className="flex items-center gap-1.5 text-sys-accent">
+    <div ref={root} className="day-overview mb-3 rounded-2xl px-4 pt-4 pb-2 sm:px-6 sm:pt-5 sm:pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+        <span className="inline-flex items-center gap-2">
           {progress?.status === "break" ? <CoffeeIcon /> : finished ? <CheckIcon /> :
-            <span aria-hidden className="size-2 rounded-full bg-sys-accent" />}
+            <span aria-hidden className={`size-2 rounded-full ${live ? "bg-[#65f3c4]" : "bg-white/80"}`} />}
           {status}
         </span>
-        <span className="text-sys-text-secondary">{formatPlural(slots.length, "пара", "пари", "пар")}{!past && ` · до ${end}`}</span>
+        <span>{formatPlural(slots.length, "пара", "пари", "пар")}{!past && ` · до ${end}`}</span>
       </div>
       {current && !past && (
-        <button type="button" className="flex w-full min-h-11 items-center justify-between gap-2 text-left py-1.5 hover:text-sys-accent"
+        <button type="button" className="flex w-full min-h-11 items-center justify-between gap-3 text-left pt-2 pb-1 sm:py-3"
           onClick={() => jumpTo(current.lessons[0])}>
-          <span className="min-w-0">
-            <span className="block truncate text-base sm:text-lg font-bold tracking-tight">
-              {summary.title}{current.lessons.length > 1 && ` +${current.lessons.length - 1}`}
-              {summary.place && <span className="text-sm font-medium text-sys-text-secondary"> · {summary.place}</span>}
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="min-w-0 break-words text-[19px] sm:text-[26px] font-bold tracking-tight leading-tight">
+                {summary.title}{current.lessons.length > 1 && ` +${current.lessons.length - 1}`}
+              </span>
+              {summary.place && <span className="text-xs sm:text-sm rounded-md px-2 py-1 font-semibold bg-white/15">{summary.place}</span>}
             </span>
-            {next && <span className="block truncate text-xs text-sys-text-secondary mt-0.5">
+            {next && <span className="block truncate text-xs sm:text-sm mt-1.5">
               Далі о {clock(next.start)} · {next.lessons[0].subject_name}{next.lessons.some(isChange) && " · зміна"}
             </span>}
           </span>
-          <ChevronRightIcon className="size-5 shrink-0 text-sys-accent" />
+          <span className="grid place-items-center size-8 shrink-0 rounded-full border border-white/30 bg-white/10">
+            <ChevronRightIcon className="size-5" />
+          </span>
         </button>
       )}
-      <div role="group" aria-label="Перейти до пари" className="mt-1 flex flex-wrap gap-x-1.5">
+      <div role="group" aria-label="Перейти до пари" className="mt-1 flex flex-wrap gap-x-2">
         {slots.map(({ start, end, lessons }, i) => {
           const lesson = lessons[0];
           const done = past || (minutes !== null && minutes >= end);
@@ -111,12 +115,12 @@ export function DayTimeline({ day, audience, jumpTarget, onJumpComplete }: DayTi
             <button key={start} type="button" title={label} onClick={() => jumpTo(lesson)}
               aria-label={`Пара ${lesson.lesson_number}, ${clock(start)}, ${label}${changed ? ", зміна" : ""}`}
               aria-current={active && live ? "time" : undefined}
-              className={`group min-h-11 min-w-[46px] flex-1 rounded-lg text-xs tabular-nums transition-colors hover:bg-sys-accent/10 ${active ? "font-bold text-sys-accent" : "font-medium text-sys-text-secondary"}`}>
-              <span className={`block h-1.5 rounded-full mb-1.5 group-hover:bg-sys-accent ${active ? "bg-sys-accent" : done ? "bg-sys-accent/40" : "bg-sys-border"}`} />
+              className={`group min-h-11 min-w-[46px] flex-1 rounded-lg text-xs tabular-nums transition-colors hover:bg-white/10 ${active ? "font-bold" : "font-medium"}`}>
+              <span className={`block h-1.5 rounded-full mb-1.5 group-hover:bg-white ${active ? "bg-white" : done ? "bg-white/55" : "bg-white/25"}`} />
               <span className="flex items-center justify-center gap-1">
                 {done && <CheckIcon className="hidden sm:block size-3.5" />}
                 {clock(start)}
-                {changed && <span className="size-1.5 rounded-full bg-amber-600 dark:bg-amber-400" />}
+                {changed && <span className="size-1.5 rounded-full bg-[#ffbe5b]" />}
               </span>
             </button>
           );

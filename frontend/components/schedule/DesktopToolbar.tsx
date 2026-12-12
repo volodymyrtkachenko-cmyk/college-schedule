@@ -173,7 +173,7 @@ export function DesktopToolbar({
             className="flex items-center gap-1.5 shrink-0 hover:opacity-85 transition-opacity"
             title="Дніпровський фаховий коледж радіоелектроніки"
           >
-            <span className="rounded-md bg-sys-accent/15 px-2 py-0.5 text-xs font-black uppercase tracking-wider text-sys-accent border border-sys-accent/20">
+            <span className="rounded-lg bg-sys-accentSolid px-2 py-1.5 text-xs font-black uppercase tracking-wider text-sys-onAccent">
               ДФКР
             </span>
             <span className="hidden xl:inline text-sm font-bold tracking-tight text-sys-text-primary">

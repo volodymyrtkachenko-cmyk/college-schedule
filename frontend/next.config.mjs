@@ -12,6 +12,7 @@ const withPwa = withPWAInit({
   extendDefaultRuntimeCaching: true,
   workboxOptions: {
     navigationPreload: true,
+    importScripts: ["/schedule-push.js"],
     runtimeCaching: [
       {
         // Розклад: мережа з таймаутом 7 с, офлайн — з кешу SW (localStorage-кеш застосунку лишається головним)

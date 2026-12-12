@@ -1,0 +1,105 @@
+import { request } from "../api/client";
+
+export interface AlertSettings {
+  kind: "group" | "teacher";
+  target: number;
+  owner: string;
+  minutes: number;
+  changes: boolean;
+  due: boolean;
+}
+
+const SETTINGS = "schedule:alerts:v1";
+const TOKEN = "schedule:alerts:device";
+const DATES = "schedule:alerts:dates";
+
+export function readAlerts(): AlertSettings | null {
+  try {
+    return JSON.parse(localStorage.getItem(SETTINGS) || "null");
+  } catch {
+    return null;
+  }
+}
+
+export function canNotify() {
+  return typeof window !== "undefined" && window.isSecureContext && "Notification" in window &&
+    "serviceWorker" in navigator && "PushManager" in window;
+}
+
+export async function checkPush() {
+  if (!canNotify()) return null;
+  const [registration, config] = await Promise.all([
+    navigator.serviceWorker.getRegistration(),
+    request<{ publicKey?: string }>("/api/push/key", { cache: "no-store" }),
+  ]);
+  if (!registration?.active || !config.publicKey) return null;
+  const encoded = config.publicKey.replace(/-/g, "+").replace(/_/g, "/");
+  const key = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+  return { registration, key };
+}
+
+function token() {
+  let value = localStorage.getItem(TOKEN);
+  if (!value) {
+    value = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem(TOKEN, value);
+  }
+  return value;
+}
+
+async function register(subscription: PushSubscription, settings: AlertSettings, days: string[]) {
+  const { target, kind, minutes, changes, due } = settings;
+  const deadlines = due ? days : [];
+  await request("/api/push/subscribe", {
+    method: "POST",
+    body: JSON.stringify({ subscription, token: token(), kind, target, preferences: { changes, minutes, deadlines } }),
+  });
+  localStorage.setItem(SETTINGS, JSON.stringify(settings));
+  localStorage.setItem(DATES, JSON.stringify(deadlines));
+}
+
+let queue = Promise.resolve();
+function enqueue(work: () => Promise<void>) {
+  const run = () => navigator.locks ? navigator.locks.request(SETTINGS, work) : work();
+  queue = queue.then(run, run);
+  return queue;
+}
+
+export async function enableAlerts(
+  service: NonNullable<Awaited<ReturnType<typeof checkPush>>>, settings: AlertSettings, days: string[]
+) {
+  if ((await Notification.requestPermission()) !== "granted") throw new Error("Дозвольте сповіщення у браузері.");
+  return enqueue(async () => {
+    const manager = service.registration.pushManager;
+    const existing = await manager.getSubscription();
+    const sub = existing ?? await manager.subscribe({ userVisibleOnly: true, applicationServerKey: service.key });
+    try {
+      await register(sub, settings, days);
+    } catch (err) {
+      if (!existing) await sub.unsubscribe();
+      throw err;
+    }
+  });
+}
+
+export function disableAlerts() {
+  return enqueue(async () => {
+    await request("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ token: token() }) });
+    localStorage.removeItem(SETTINGS);
+    localStorage.removeItem(DATES);
+    const registration = await navigator.serviceWorker?.getRegistration();
+    const subscription = await registration?.pushManager.getSubscription();
+    await subscription?.unsubscribe();
+  });
+}
+
+export function refreshDeadlines(kind: AlertSettings["kind"], target: number, days: string[]) {
+  return enqueue(async () => {
+    const saved = readAlerts();
+    if (!saved?.due || saved.kind !== kind || saved.target !== target) return;
+    if (JSON.stringify(days) === localStorage.getItem(DATES)) return;
+    const registration = await navigator.serviceWorker.getRegistration();
+    const subscription = await registration?.pushManager.getSubscription();
+    if (subscription) await register(subscription, saved, days);
+  });
+}

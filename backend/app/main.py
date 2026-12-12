@@ -14,7 +14,7 @@ from app.database import engine, async_session_factory
 from app.routers import schedule_versions, lesson_notes, terms as terms_router
 from app.routers import (
     admin_import, aliases, auth, curriculums, directory, drafts, educational_process, generator,
-    health, schedule, schedule_periods, statistics, settings as settings_router, teacher_constraints, users,
+    health, push, schedule, schedule_periods, statistics, settings as settings_router, teacher_constraints, users,
     schedule_dated, schedule_template,
 )
 from app.routers.classroom import router as classroom_router
@@ -22,6 +22,7 @@ from app.routers.events import router as events_router
 from app.routers.schedule_now import router as schedule_now_router
 
 from app.services.classroom.worker import classroom_auto_sync_loop
+from app.services.push import push_loop
 from app.services.importer.worker import schedule_auto_import_loop
 
 def _configure_app_logging() -> None:
@@ -52,6 +53,7 @@ async def lifespan(_: FastAPI):
 
     logger = logging.getLogger("app")
     run_cron = os.environ.get("RUN_CRON", "true").strip().lower() not in ("false", "0", "no")
+    push_task = asyncio.create_task(push_loop()) if run_cron else None
     classroom_sync_task = asyncio.create_task(classroom_auto_sync_loop()) if run_cron else None
     auto_import_task = asyncio.create_task(schedule_auto_import_loop()) if run_cron else None
 
@@ -155,6 +157,8 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        if push_task:
+            push_task.cancel()
         if classroom_sync_task:
             classroom_sync_task.cancel()
         if auto_import_task:
@@ -226,6 +230,7 @@ async def analytics_middleware(request: Request, call_next):
 
 from app.routers import schedule_dated
 
+app.include_router(push.router, prefix="/api")
 app.include_router(health.router, prefix="/api")
 app.include_router(schedule_dated.router)
 app.include_router(schedule_template.router, prefix="/api")

@@ -563,6 +563,7 @@ export const LessonCard = memo(function LessonCard({
     <article
       data-lesson-key={isDay && targetDate ? lessonKey(targetDate, lesson) : undefined}
       tabIndex={isDay ? -1 : undefined}
+      data-changed={lesson.is_replacement || undefined}
       data-live={isLive ? "true" : undefined}
       data-open={isHwOpen || moreOpen ? "true" : undefined}
       draggable={canMove}
@@ -594,39 +595,6 @@ export const LessonCard = memo(function LessonCard({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden"
         >
-          <div className="live-card-ambient absolute inset-0" />
-          <div className="live-aurora-orb-a" />
-          <div className="live-aurora-orb-b" />
-          <svg
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full drop-shadow-[0_0_5px_rgb(var(--sys-accent)/0.55)]"
-          >
-            <rect
-              x="0"
-              y="0"
-              width="100%"
-              height="100%"
-              rx={isDay ? 16 : 12}
-              style={{ rx: isDay ? "var(--radius-2xl, 16px)" : "var(--radius-xl, 12px)" }}
-              fill="none"
-              stroke="rgb(var(--sys-accent) / 0.25)"
-              strokeWidth="2.5"
-            />
-            <rect
-              x="0"
-              y="0"
-              width="100%"
-              height="100%"
-              rx={isDay ? 16 : 12}
-              style={{ rx: isDay ? "var(--radius-2xl, 16px)" : "var(--radius-xl, 12px)" }}
-              pathLength={100}
-              fill="none"
-              stroke="rgb(var(--sys-accent))"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              className="live-svg-beam"
-            />
-          </svg>
           <div
             className={`absolute bottom-0 inset-x-0 bg-sys-accent/15 ${
               isDay ? "h-[3px]" : "h-[2.5px]"
@@ -644,18 +612,14 @@ export const LessonCard = memo(function LessonCard({
       {isDay && showSmPlus && (
         <div className="hidden sm:flex sm:items-stretch gap-4 w-full flex-1">
           {!hideTimeColumn && (
-            <div className="w-24 sm:w-28 shrink-0 self-start flex flex-col items-start pr-4 border-r border-sys-border/50 text-left pt-1">
-              <div className="flex items-center gap-2">
-                <span className={`ui-mono-slot text-2xl sm:text-[26px] font-black leading-none transition-colors ${isLive ? "text-sys-accent" : "text-sys-text-primary"}`}>
-                  {lesson.lesson_number}
-                </span>
-              </div>
-              <div className="ui-mono-slot mt-1.5 flex flex-col leading-tight whitespace-nowrap">
-                <span className="text-sm sm:text-[15px] font-bold text-sys-text-primary">{startT}</span>
-                <span className="text-xs text-sys-text-muted mt-0.5">
-                  {endT || DEFAULT_LESSON_TIMES[lesson.lesson_number]?.split("-")[1] || ""}
-                </span>
-              </div>
+            <div className="w-24 shrink-0 self-start flex flex-col items-start pr-3 border-r border-sys-border/70 text-left">
+              <span className={`ui-mono-slot text-xl font-bold leading-tight tabular-nums ${isLive ? "text-sys-accent" : "text-sys-text-primary"}`}>
+                {startT}
+              </span>
+              <span className="ui-mono-slot text-sm text-sys-text-secondary tabular-nums">
+                {endT || DEFAULT_LESSON_TIMES[lesson.lesson_number]?.split(/[-–—]/)[1] || ""}
+              </span>
+              <span className="mt-1 text-xs font-semibold text-sys-text-secondary">{lesson.lesson_number} пара</span>
               {isLive && (
                 <span className="ui-mono-slot mt-1.5 text-[11px] font-semibold text-sys-accent whitespace-nowrap">
                   ще {remainingMin} хв
@@ -664,7 +628,7 @@ export const LessonCard = memo(function LessonCard({
             </div>
           )}
 
-          <div className="flex-1 min-w-0 flex flex-col justify-between gap-2.5 pl-1 sm:pl-2">
+          <div className="flex-1 min-w-0 flex flex-col justify-center gap-2.5 pl-1 sm:pl-2">
             <div className="flex items-start justify-between gap-4 w-full">
               <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
                 {renderSubjectTitle("font-bold leading-snug text-base sm:text-[18px] lg:text-[19px]")}
@@ -762,7 +726,7 @@ export const LessonCard = memo(function LessonCard({
                     </span>
                     <span className="text-sys-text-muted font-bold text-xs">·</span>
                     <span className="text-xs font-semibold text-sys-text-secondary tracking-tight whitespace-nowrap">
-                      {startT}–{endT || DEFAULT_LESSON_TIMES[lesson.lesson_number]?.split("-")[1] || ""}
+                      {startT}–{endT || DEFAULT_LESSON_TIMES[lesson.lesson_number]?.split(/[-–—]/)[1] || ""}
                     </span>
                   </div>
                 )}

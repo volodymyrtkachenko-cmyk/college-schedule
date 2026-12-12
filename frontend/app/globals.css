@@ -2514,55 +2514,6 @@ html[data-density="relaxed"] {
   padding-bottom: calc(var(--lesson-day-pad-y) + var(--lesson-live-extra-b));
 }
 
-.live-card-ambient {
-  background-image: linear-gradient(
-    135deg,
-    rgb(var(--sys-accent) / 0.075) 0%,
-    rgb(var(--sys-accent) / 0.02) 48%,
-    transparent 100%
-  );
-}
-
-/* Smooth Live-Lesson Choreography (1+2): Uniform SVG Perimeter Beam + Liquid Blur Aurora + Signal Wave */
-@keyframes live-svg-orbit {
-  from {
-    stroke-dashoffset: 0;
-  }
-  to {
-    stroke-dashoffset: -100;
-  }
-}
-
-@keyframes live-aurora-orbit-a {
-  0% {
-    transform: translate3d(-12%, -18%, 0) scale(0.95);
-    opacity: 0.7;
-  }
-  50% {
-    transform: translate3d(28%, 12%, 0) scale(1.12);
-    opacity: 1;
-  }
-  100% {
-    transform: translate3d(68%, -8%, 0) scale(1);
-    opacity: 0.78;
-  }
-}
-
-@keyframes live-aurora-orbit-b {
-  0% {
-    transform: translate3d(14%, 18%, 0) scale(1.08);
-    opacity: 0.65;
-  }
-  50% {
-    transform: translate3d(-32%, -10%, 0) scale(0.94);
-    opacity: 0.95;
-  }
-  100% {
-    transform: translate3d(-72%, 14%, 0) scale(1.04);
-    opacity: 0.72;
-  }
-}
-
 @keyframes live-eq-oscillate {
   0%,
   100% {
@@ -2571,45 +2522,6 @@ html[data-density="relaxed"] {
   50% {
     transform: scaleY(1);
   }
-}
-
-.live-svg-beam {
-  stroke-dasharray: 20 80;
-  stroke-dashoffset: 0;
-}
-
-.live-aurora-orb-a {
-  position: absolute;
-  top: -30%;
-  left: -5%;
-  width: 46%;
-  aspect-ratio: 1 / 1;
-  border-radius: 9999px;
-  background: radial-gradient(
-    closest-side,
-    rgb(var(--sys-accent) / 0.26) 0%,
-    rgb(var(--sys-accent) / 0.1) 52%,
-    transparent 100%
-  );
-  filter: blur(28px);
-  pointer-events: none;
-}
-
-.live-aurora-orb-b {
-  position: absolute;
-  bottom: -35%;
-  right: -5%;
-  width: 44%;
-  aspect-ratio: 1 / 1;
-  border-radius: 9999px;
-  background: radial-gradient(
-    closest-side,
-    rgb(var(--sys-accent) / 0.2) 0%,
-    rgb(var(--sys-info) / 0.1) 54%,
-    transparent 100%
-  );
-  filter: blur(32px);
-  pointer-events: none;
 }
 
 .live-signal-wave {
@@ -2628,18 +2540,6 @@ html[data-density="relaxed"] {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-motion="off"]) .live-svg-beam {
-    animation: live-svg-orbit 5.2s linear infinite;
-  }
-
-  html:not([data-motion="off"]) .live-aurora-orb-a {
-    animation: live-aurora-orbit-a 10s ease-in-out infinite alternate;
-  }
-
-  html:not([data-motion="off"]) .live-aurora-orb-b {
-    animation: live-aurora-orbit-b 12s ease-in-out infinite alternate;
-  }
-
   html:not([data-motion="off"]) .live-signal-bar:nth-child(1) {
     animation: live-eq-oscillate 1.05s ease-in-out infinite;
   }
@@ -3276,5 +3176,44 @@ html.light .app-prism-beams {
   main {
     padding: 0 !important;
     margin: 0 !important;
+  }
+}
+
+/* Public day view */
+.day-overview {
+  color: white;
+  background: linear-gradient(115deg, #132344, #214796);
+  background: linear-gradient(115deg, color-mix(in srgb, #101e39 85%, rgb(var(--sys-accent))),
+    color-mix(in srgb, #111f40 57%, rgb(var(--sys-accent))));
+  box-shadow: 0 6px 16px -9px rgb(13 31 70 / .38);
+}
+.day-overview button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.schedule-home .lesson-card-day {
+  border-color: rgb(var(--sys-text-secondary) / .16);
+  box-shadow: 0 3px 10px -7px rgb(16 31 64 / .2);
+}
+.schedule-home .lesson-card-day[data-changed] {
+  background-color: rgb(var(--sys-card));
+  box-shadow: inset 4px 0 rgb(var(--sys-warning));
+}
+.schedule-home .lesson-card-day[data-live] {
+  background-color: rgb(var(--sys-card));
+  border-color: rgb(var(--sys-accent) / .55);
+  box-shadow: 0 5px 18px -10px rgb(var(--sys-accent) / .45);
+}
+.schedule-home .desktop-sidebar-card {
+  border-color: rgb(var(--sys-text-secondary) / .16);
+}
+.schedule-home .desktop-day-selector button[aria-pressed="true"],
+.schedule-home [role="tablist"] [aria-controls="day-pager-content"][aria-selected="true"] {
+  background-color: rgb(var(--sys-accent) / .08);
+  color: rgb(var(--sys-accent));
+}
+@media (max-width: 639px) {
+  .schedule-home .lesson-card-day {
+    padding-block: calc(var(--lesson-day-pad-y) * .75);
   }
 }

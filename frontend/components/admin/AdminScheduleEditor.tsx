@@ -7,6 +7,7 @@ import { ScheduleWeekGrid } from "../ScheduleWeekGrid";
 import { WeekTypeBadge } from "../WeekTypeBadge";
 const LessonEditor = dynamic(() => import("../LessonEditor").then((m) => m.LessonEditor), { ssr: false });
 import { Lesson, LessonMutation, AcademicEvent, AcademicEventType, api } from "../../lib/api";
+import { WeekReview } from "./WeekReview";
 import { invalidateScheduleCache, useSchedule } from "../../lib/hooks";
 import { calendarDateIsoToUtcDate, getCalendarWeekdayMon0 } from "../../lib/calendarDate";
 import {
@@ -1020,7 +1021,7 @@ export function AdminScheduleEditor() {
   const handleEditLesson = (lesson: Lesson, fallbackDate?: string) => {
     if (lesson.event_type || lesson.event_id) {
       const evId = lesson.event_id ?? (lesson.id < 0 ? -lesson.id : lesson.id);
-      const targetDate = week?.find((day) => day.lessons.some((item) => item.id === lesson.id))?.date ?? fallbackDate ?? (today?.date || week?.[0]?.date) ?? "";
+      const targetDate = fallbackDate ?? week?.find((day) => day.lessons.some((item) => item.id === lesson.id))?.date ?? (today?.date || week?.[0]?.date) ?? "";
       const cleanSubject = lesson.custom_subject || lesson.subject_name;
       setEditingEvent({
         id: evId,
@@ -1041,7 +1042,7 @@ export function AdminScheduleEditor() {
       });
       return;
     }
-    const date = week?.find((day) => day.lessons.some((item) => item.id === lesson.id))?.date ?? fallbackDate ?? (today?.date || week?.[0]?.date);
+    const date = fallbackDate ?? week?.find((day) => day.lessons.some((item) => item.id === lesson.id))?.date ?? (today?.date || week?.[0]?.date);
     setEditor({ lesson, date });
   };
 
@@ -1173,6 +1174,8 @@ export function AdminScheduleEditor() {
         <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-8 text-center text-rose-700 dark:text-rose-300">{error}</div>
       ) : week && week.length > 0 ? (
         <div className="w-full min-w-0">
+
+          <WeekReview week={week} edit={handleEditLesson} />
 
           {/* Desktop Week Navigation & Actions (>= 640px) */}
           <div className="hidden sm:flex mb-4 mt-2 flex-wrap items-center justify-between gap-3 rounded-xl bg-sys-card/50 p-3 border border-sys-border">

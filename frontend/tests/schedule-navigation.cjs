@@ -30,6 +30,9 @@ test("schedule/navigation computes academic week numbers, week types, mini days,
 
   const anchor = new Date(2026, 9, 19, 12, 0, 0); // Monday 19 Oct 2026
   assert.equal(nav.computeCurrentWeekNumber("2026-09-01", anchor), 8);
+  assert.equal(nav.computeCurrentWeekNumber("2026-09-01T04:00:00Z", anchor), 8);
+  assert.equal(nav.computeCurrentWeekNumber("undefined", anchor), null);
+  assert.equal(nav.computeCurrentWeekNumber("2026-02-30", anchor), null);
   assert.equal(nav.resolveWeekType([], 8, true, null), "denominator");
   assert.equal(nav.resolveWeekType([], 7, true, null), "numerator");
   assert.equal(nav.resolveWeekType([{ week_type: "numerator" }], 8, false, null), "numerator");

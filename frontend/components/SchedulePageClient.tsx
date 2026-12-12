@@ -25,6 +25,7 @@ import { WelcomeScreen } from "./WelcomeScreen";
 import { WeekTypeBadge } from "./WeekTypeBadge";
 import { getCalendarWeekdayMon0 } from "../lib/calendarDate";
 import { lessonKey } from "../lib/schedule/dayHelpers";
+import { StudyHub } from "./schedule/StudyHub";
 import { DayTimeline } from "./schedule/DayTimeline";
 import { ScheduleActions, type ScheduleTool } from "./schedule/ScheduleActions";
 import { DesktopFocusDaySwitcher } from "./schedule/DesktopFocusDaySwitcher";
@@ -53,6 +54,7 @@ const TaskDetailModal = dynamic(() => import("./TaskDetailModal").then((m) => m.
 const InstallPrompt = dynamic(() => import("./InstallPrompt").then((m) => m.InstallPrompt), { ssr: false });
 const ClassroomRelinkBanner = dynamic(() => import("./ClassroomRelinkBanner").then((m) => m.ClassroomRelinkBanner), { ssr: false });
 
+const EMPTY_DIRECTORY: ReferenceRecord[] = [];
 const EMPTY_SCHEDULE_WEEK: ScheduleResponse[] = [];
 
 export interface SchedulePageClientProps {
@@ -68,8 +70,8 @@ export interface SchedulePageClientProps {
 }
 
 export function SchedulePageClient({
-  initialGroups = [],
-  initialTeachers = [],
+  initialGroups = EMPTY_DIRECTORY,
+  initialTeachers = EMPTY_DIRECTORY,
   initialGroupId,
   initialTeacherId,
   initialMode,
@@ -392,18 +394,48 @@ export function SchedulePageClient({
     personalTeachers: inferFromClassroom ? personalTeachers : undefined,
     personalSubgroup: inferFromClassroom ? personalSubgroup : undefined,
   } as const;
+  const hubTarget = mode === "student" ? groupId : teacherId;
+  const estimated = effectiveWeek.some(day => Boolean(day.estimatedFrom));
+  const hub = !isPreviewContext && hubTarget ? (
+    <StudyHub
+      key={mode + hubTarget}
+      day={effectiveDay}
+      week={effectiveWeek}
+      owner={sel.currentName || (mode === "student" ? "Моя група" : "Мій розклад")}
+      target={hubTarget}
+      kind={mode === "student" ? "group" : "teacher"}
+      groups={groups}
+      teachers={teachers}
+      tasks={mode === "student" && isLinked && hasGroupTaskAccess ? allTasks : []}
+      ready={initialClassroomReady}
+      approximate={estimated || Boolean(effectiveError)}
+    />
+  ) : null;
+
+  useEffect(() => {
+    const refresh = (event: MessageEvent) => {
+      if (event.data?.type === "refresh-schedule") invalidateScheduleCache();
+    };
+    navigator.serviceWorker?.addEventListener("message", refresh);
+    return () => navigator.serviceWorker?.removeEventListener("message", refresh);
+  }, []);
+
   const timeline = !isPreviewContext && effectiveDay && (
+    <>
+    {!estimated && (
     <DayTimeline
       day={effectiveDay}
       audience={audience}
       jumpTarget={jumpTarget}
       onJumpComplete={clearJump}
-    />
+    />)}
+    {hub}
+    </>
   );
-  const dayActions = !isPreviewContext && (
+  const dayActions = !isPreviewContext && !estimated && (
     <ScheduleActions date={effectiveDay.date} onOpen={setTool} />
   );
-  const weekActions = !isPreviewContext && <ScheduleActions onOpen={setTool} />;
+  const weekActions = !isPreviewContext && !estimated && <ScheduleActions onOpen={setTool} />;
   const shareDate = tool?.type === "share" ? tool.date : undefined;
 
   const backgroundShellRef = useRef<HTMLDivElement>(null);
@@ -519,7 +551,13 @@ export function SchedulePageClient({
             onSelect={sel.handleSelectContextOption}
           />
 
-          <main id="main-content" tabIndex={-1} className="vt-main-content focus:outline-none">
+          <main id="main-content" tabIndex={-1} className="vt-main-content schedule-home focus:outline-none">
+            {estimated && !effectiveLoading && !effectiveError && (
+              <p role="status" className="mx-auto max-w-3xl p-3 text-center text-sm font-semibold text-sys-status-warnText">
+                Орієнтовний розклад з іншого тижня. Дати, заміни й час потребують перевірки.
+              </p>
+            )}
+            {effectiveError && <div className="mx-auto max-w-3xl p-3">{hub}</div>}
           {/* Mobile Main Content (< 1024px) */}
           {showMobile && (
             <div className="lg:hidden pb-bottom-nav-safe min-w-0 overflow-x-clip">
@@ -640,6 +678,7 @@ export function SchedulePageClient({
                         <h2 className="font-bold">{sel.weekRange}</h2>
                         {weekActions}
                       </div>
+                      {hub}
                       <ScheduleWeekGrid
                         week={effectiveWeek}
                         todayDate={sel.todayActualIso}
@@ -647,7 +686,7 @@ export function SchedulePageClient({
                         canEdit={false}
                         onQuickJump={sel.handleQuickJump}
                         onOpenSubjectHub={handleOpenSubjectHub}
-                        renderDayActions={date => !isPreviewContext && <ScheduleActions date={date} onOpen={setTool} shareOnly />}
+                        renderDayActions={date => !isPreviewContext && !estimated && <ScheduleActions date={date} onOpen={setTool} shareOnly />}
                         currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
                         currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                         onSelectDay={sel.handleSelectDayFromWeek}
@@ -820,6 +859,7 @@ export function SchedulePageClient({
                       ) : (
                         weekHeaderNode
                       )}
+                      {hub}
                       <ScheduleWeekGrid
                         week={effectiveWeek}
                         todayDate={sel.todayActualIso}
