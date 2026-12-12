@@ -80,3 +80,13 @@ test("computeDaySwitchChoreography returns directional handoff and shrinking/exp
   assert.equal(wednesdayToTuesday.isShrinking, false);
   assert.equal(wednesdayToTuesday.isExpanding, true);
 });
+
+test("day swipes distinguish a flick from scrolling, a pause or a direction reversal", () => {
+  const { daySwipeDirection } = loadTsModule(path.resolve(__dirname, "../lib/motion.ts"));
+  assert.equal(daySwipeDirection(-25, 3, 100, -0.2), 1);
+  assert.equal(daySwipeDirection(50, 4, 700, 0), -1);
+  assert.equal(daySwipeDirection(-45, 50, 100, -1), 0);
+  assert.equal(daySwipeDirection(21, 0, 600, 0), 0);
+  assert.equal(daySwipeDirection(21, 0, 600, -1), 0);
+  assert.equal(daySwipeDirection(21, 0, 600, 1), -1);
+});

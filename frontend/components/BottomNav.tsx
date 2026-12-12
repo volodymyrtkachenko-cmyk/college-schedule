@@ -55,19 +55,17 @@ export function BottomNav() {
 
     const updateLayoutMetrics = () => {
       const rect = navEl.getBoundingClientRect();
-      if (rect.height > 0) {
-        document.documentElement.style.setProperty("--bottom-nav-height", `${Math.ceil(rect.height)}px`);
-      }
       const links = Array.from(rowEl.querySelectorAll<HTMLElement>("a[data-bottom-nav-item]"));
-      if (links.length <= 1) {
-        setIsWrapped(false);
-        return;
-      }
-      const firstTop = links[0].offsetTop;
-      const baseWidth = links[0].offsetWidth;
-      const wrapped = links.some(
+      const firstTop = links[0]?.offsetTop;
+      const baseWidth = links[0]?.offsetWidth;
+      const wrapped = links.length > 1 && links.some(
         (el) => Math.abs(el.offsetTop - firstTop) > 2 || Math.abs(el.offsetWidth - baseWidth) > 4
       );
+      const height = Math.ceil(rect.height);
+      const style = document.documentElement.style;
+      if (height > 0 && style.getPropertyValue("--bottom-nav-height") !== height + "px") {
+        style.setProperty("--bottom-nav-height", height + "px");
+      }
       setIsWrapped(wrapped);
     };
 
@@ -79,7 +77,7 @@ export function BottomNav() {
       observer.disconnect();
       document.documentElement.style.removeProperty("--bottom-nav-height");
     };
-  }, [hideTasksTab, isHiddenRoute]);
+  }, [hideTasksTab, isHiddenRoute, isOnboarded]);
 
   if (isHiddenRoute || !isOnboarded) {
     return null;
@@ -185,7 +183,7 @@ export function BottomNav() {
         {/* Tab 1: Schedule */}
         <TransitionLink
           href={scheduleHref}
-          prefetch={true}
+          prefetch={!isOnSchedulePage}
           onClick={handleScheduleClick}
           data-bottom-nav-item="schedule"
           aria-current={activeTab === "schedule" ? "page" : undefined}
@@ -221,7 +219,7 @@ export function BottomNav() {
         {!hideTasksTab && (
           <TransitionLink
             href={tasksHref}
-            prefetch={true}
+            prefetch={!isOnSchedulePage}
             onMouseEnter={preloadTasksChunk}
             onTouchStart={preloadTasksChunk}
             onFocus={preloadTasksChunk}
@@ -272,7 +270,7 @@ export function BottomNav() {
         {/* Tab 3: Settings */}
         <TransitionLink
           href={settingsHref}
-          prefetch={true}
+          prefetch={!isOnSchedulePage}
           onMouseEnter={preloadSettingsChunk}
           onTouchStart={preloadSettingsChunk}
           onFocus={preloadSettingsChunk}

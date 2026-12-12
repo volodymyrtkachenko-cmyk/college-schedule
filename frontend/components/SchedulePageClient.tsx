@@ -19,7 +19,6 @@ import { useUserSettings } from "../lib/useUserSettings";
 import { useDesktopMotionEnabled, useViewportTier } from "../lib/useViewportTier";
 import { OfflineIndicator } from "./OfflineIndicator";
 import { ScheduleDay } from "./ScheduleDay";
-import { SplashScreen } from "./SplashScreen";
 import { useToast } from "./ToastProvider";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { getCalendarWeekdayMon0 } from "../lib/calendarDate";
@@ -55,6 +54,15 @@ const ClassroomRelinkBanner = dynamic(() => import("./ClassroomRelinkBanner").th
 
 const EMPTY_DIRECTORY: ReferenceRecord[] = [];
 const EMPTY_SCHEDULE_WEEK: ScheduleResponse[] = [];
+
+// Load each dialog on first use and keep it mounted for exit animations.
+function useLazyDialog() {
+  const [state, setState] = useState<"idle" | "open" | "closed">("idle");
+  const setOpen = useCallback((open: boolean) => {
+    setState(previous => open ? "open" : previous === "idle" ? "idle" : "closed");
+  }, []);
+  return [state === "open", setOpen, state !== "idle"] as const;
+}
 
 export interface SchedulePageClientProps {
   initialGroups?: ReferenceRecord[];
@@ -111,8 +119,6 @@ export function SchedulePageClient({
     loading,
     isSlowNetwork,
     isUsingFallbackCache,
-    isCacheFresh,
-    initialFetchSettled,
     error,
   } = useSchedule(
     weekAnchorDate,
@@ -151,48 +157,15 @@ export function SchedulePageClient({
     initialMode,
   });
 
-  const [contextModalOpen, setContextModalOpen] = useState(false);
-  const [weekTypeSheetOpen, setWeekTypeSheetOpen] = useState(false);
-  const [datePickerOpen, setDatePickerOpen] = useState(false);
-  const [teacherPinModalOpen, setTeacherPinModalOpen] = useState(false);
+  const [contextModalOpen, setContextModalOpen, contextModalMounted] = useLazyDialog();
+  const [weekTypeSheetOpen, setWeekTypeSheetOpen, weekTypeSheetMounted] = useLazyDialog();
+  const [datePickerOpen, setDatePickerOpen, datePickerMounted] = useLazyDialog();
+  const [teacherPinModalOpen, setTeacherPinModalOpen, teacherPinModalMounted] = useLazyDialog();
   const [teacherPinTargetGroup, setTeacherPinTargetGroup] = useState<string | null>(null);
-  const [guideHubOpen, setGuideHubOpen] = useState(false);
-  const [guideHubMounted, setGuideHubMounted] = useState(false);
-  if (guideHubOpen && !guideHubMounted) {
-    setGuideHubMounted(true);
-  }
-
-  useEffect(() => {
-    let idleId: number | null = null;
-    let timerId: number | null = null;
-    const preload = () => {
-      void import("./ScheduleWeekGrid");
-      void import("./schedule/DesktopWeekHeaderBar");
-      void import("./schedule/ContextSelectionModal");
-      void import("./schedule/SubjectHubModal");
-      void import("./TaskDetailModal");
-      if (mode === "student") {
-        void import("./MobileTasksView");
-        void import("./GradesView");
-      }
-    };
-    if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-      idleId = window.requestIdleCallback(preload, { timeout: 1500 });
-    } else {
-      timerId = globalThis.setTimeout(preload, 700) as unknown as number;
-    }
-    return () => {
-      if (idleId !== null && typeof window !== "undefined" && "cancelIdleCallback" in window) {
-        window.cancelIdleCallback(idleId);
-      }
-      if (timerId !== null) globalThis.clearTimeout(timerId);
-    };
-  }, [mode]);
-  const [subjectHubOpen, setSubjectHubOpen] = useState(false);
-  const [subjectHubMounted, setSubjectHubMounted] = useState(false);
+  const [guideHubOpen, setGuideHubOpen, guideHubMounted] = useLazyDialog();
+  const [subjectHubOpen, setSubjectHubOpen, subjectHubMounted] = useLazyDialog();
   const [subjectHubTarget, setSubjectHubTarget] = useState<SubjectHubTarget | null>(null);
-  const [taskDetailOpen, setTaskDetailOpen] = useState(false);
-  const [taskDetailMounted, setTaskDetailMounted] = useState(false);
+  const [taskDetailOpen, setTaskDetailOpen, taskDetailMounted] = useLazyDialog();
   const [taskDetailPayload, setTaskDetailPayload] = useState<TaskDetailOpenPayload | null>(null);
 
   useEffect(() => {
@@ -200,12 +173,11 @@ export function SchedulePageClient({
       const detail = (event as CustomEvent<TaskDetailOpenPayload>).detail;
       if (!detail?.task) return;
       setTaskDetailPayload(detail);
-      setTaskDetailMounted(true);
       setTaskDetailOpen(true);
     };
     window.addEventListener(OPEN_TASK_DETAIL_EVENT, onOpenTaskDetail);
     return () => window.removeEventListener(OPEN_TASK_DETAIL_EVENT, onOpenTaskDetail);
-  }, []);
+  }, [setTaskDetailOpen]);
   const handleOpenSubjectHub = useCallback(
     (target: SubjectHubTarget) => {
       const effectiveGroupId = target.groupId ?? (mode === "student" ? groupId : null);
@@ -217,10 +189,9 @@ export function SchedulePageClient({
         groupId: effectiveGroupId,
         groupName: resolvedGroupName,
       });
-      setSubjectHubMounted(true);
       setSubjectHubOpen(true);
     },
-    [groups, groupId, mode]
+    [groups, groupId, mode, setSubjectHubOpen]
   );
   const [desktopSidebarTab, setDesktopSidebarTab] = useState<"tasks" | "grades">("tasks");
   const { urlSearch } = useMobileNav();
@@ -257,7 +228,7 @@ export function SchedulePageClient({
   const handleOpenTeacherPinModal = useCallback((groupName: string | null = null) => {
     setTeacherPinTargetGroup(groupName);
     setTeacherPinModalOpen(true);
-  }, []);
+  }, [setTeacherPinModalOpen]);
 
   const revealTasksPanel = useCallback(
     (subtab: "tasks" | "grades") => {
@@ -322,35 +293,6 @@ export function SchedulePageClient({
   const isPreviewContext =
     showWelcome || (!initialGroupId && !initialTeacherId && !isSetupComplete);
 
-  const [bootReady, setBootReady] = useState(() => isPreviewContext);
-  useIsomorphicLayoutEffect(() => {
-    if (bootReady) return;
-    if (isPreviewContext || (typeof navigator !== "undefined" && navigator.onLine === false)) {
-      setBootReady(true);
-      return;
-    }
-    let classroomFresh = !isLinked;
-    if (isLinked) {
-      try {
-        const ts = Number(window.localStorage.getItem("schedule:classroom_client_synced_at") || "0");
-        classroomFresh = ts > 0 && Date.now() - ts < 3 * 60 * 1000;
-      } catch {}
-    }
-    if (isCacheFresh && classroomFresh) {
-      setBootReady(true);
-    }
-  }, [bootReady, isPreviewContext, isCacheFresh, isLinked]);
-
-  useEffect(() => {
-    if (bootReady) return;
-    if (initialFetchSettled && initialClassroomReady) {
-      setBootReady(true);
-      return;
-    }
-    const timer = setTimeout(() => setBootReady(true), 1100);
-    return () => clearTimeout(timer);
-  }, [bootReady, initialFetchSettled, initialClassroomReady]);
-
   const previewCandidateWeek = initialWeek.length > 0 ? initialWeek : initialPreviewWeek;
   const blurredPreviewWeek = useMemo(
     () => (isPreviewContext ? buildBlurredPreviewWeek(weekStartStr, previewCandidateWeek) : EMPTY_SCHEDULE_WEEK),
@@ -366,7 +308,7 @@ export function SchedulePageClient({
   );
   const effectiveWeek = isPreviewContext ? blurredPreviewWeek : week;
   const effectiveDay = isPreviewContext ? blurredPreviewDay : (rawSelectedDay ?? blurredPreviewDay);
-  const effectiveLoading = isPreviewContext ? false : (loading || !bootReady);
+  const effectiveLoading = !isPreviewContext && (!onboardingHydrated || loading);
   const effectiveError = isPreviewContext ? null : error;
 
   const handleMobileTasksSynced = useCallback(
@@ -397,7 +339,7 @@ export function SchedulePageClient({
   const estimated = effectiveWeek.some(day => Boolean(day.estimatedFrom));
   const dayView = sel.view === "today";
   const toolsEnabled = !estimated && !effectiveError;
-  const hub = !isPreviewContext && hubTarget ? (
+  const hub = useMemo(() => !isPreviewContext && hubTarget ? (
     <StudyHub
       key={mode + hubTarget}
       day={effectiveDay}
@@ -414,7 +356,11 @@ export function SchedulePageClient({
       onJump={dayView && toolsEnabled ? setJumpTarget : undefined}
       onShare={toolsEnabled ? () => setTool({ type: "share", date: dayView ? effectiveDay.date : undefined }) : undefined}
     />
-  ) : null;
+  ) : null, [
+    isPreviewContext, hubTarget, mode, effectiveDay, effectiveWeek, sel.currentName,
+    groups, teachers, isLinked, hasGroupTaskAccess, allTasks, initialClassroomReady,
+    toolsEnabled, dayView, setGuideHubOpen,
+  ]);
 
   useEffect(() => {
     const refresh = (event: MessageEvent) => {
@@ -425,9 +371,9 @@ export function SchedulePageClient({
   }, []);
 
   const focusRequest = jumpTarget && <LessonJump target={jumpTarget} onComplete={clearJump} />;
-  const actions = !isPreviewContext && (toolsEnabled ? (
+  const actions = useMemo(() => !isPreviewContext && (toolsEnabled ? (
     <ScheduleActions date={dayView ? effectiveDay.date : undefined} onOpen={setTool}>{hub}</ScheduleActions>
-  ) : hub);
+  ) : hub), [isPreviewContext, toolsEnabled, dayView, effectiveDay.date, hub]);
   const shareDate = tool?.type === "share" ? tool.date : undefined;
 
   const backgroundShellRef = useRef<HTMLDivElement>(null);
@@ -474,7 +420,6 @@ export function SchedulePageClient({
             : undefined
         }
       >
-          <SplashScreen isLoading={effectiveLoading} />
           {!isPreviewContext && (
             <OfflineIndicator isSlowNetwork={isSlowNetwork} isUsingFallbackCache={isUsingFallbackCache} />
           )}
@@ -529,19 +474,21 @@ export function SchedulePageClient({
             />
           )}
 
-          <ContextSelectionModal
-            isOpen={contextModalOpen}
-            mode={mode}
-            isDesktop={isDesktop}
-            groups={groups}
-            teachers={teachers}
-            groupId={groupId}
-            teacherId={teacherId}
-            recentGroupIds={sel.recentGroupIds}
-            recentTeacherIds={sel.recentTeacherIds}
-            onClose={() => setContextModalOpen(false)}
-            onSelect={sel.handleSelectContextOption}
-          />
+          {contextModalMounted && (
+            <ContextSelectionModal
+              isOpen={contextModalOpen}
+              mode={mode}
+              isDesktop={isDesktop}
+              groups={groups}
+              teachers={teachers}
+              groupId={groupId}
+              teacherId={teacherId}
+              recentGroupIds={sel.recentGroupIds}
+              recentTeacherIds={sel.recentTeacherIds}
+              onClose={() => setContextModalOpen(false)}
+              onSelect={sel.handleSelectContextOption}
+            />
+          )}
 
           <main id="main-content" tabIndex={-1} className="vt-main-content schedule-home focus:outline-none">
             {estimated && !effectiveLoading && !effectiveError && (
@@ -907,36 +854,42 @@ export function SchedulePageClient({
             />
           )}
 
-          <WeekTypeBottomSheet
-            isOpen={weekTypeSheetOpen}
-            weekType={sel.weekType}
-            currentWeekNumber={sel.currentWeekNumber}
-            isCurrentWeek={isCurrentWeek}
-            canNavigateNextWeek={sel.canNavigateNextWeek}
-            onClose={() => setWeekTypeSheetOpen(false)}
-            onNextWeek={() => sel.shiftWeekPreservingDay(1)}
-            onResetCurrentWeek={sel.resetWeekPreservingDay}
-          />
+          {weekTypeSheetMounted && (
+            <WeekTypeBottomSheet
+              isOpen={weekTypeSheetOpen}
+              weekType={sel.weekType}
+              currentWeekNumber={sel.currentWeekNumber}
+              isCurrentWeek={isCurrentWeek}
+              canNavigateNextWeek={sel.canNavigateNextWeek}
+              onClose={() => setWeekTypeSheetOpen(false)}
+              onNextWeek={() => sel.shiftWeekPreservingDay(1)}
+              onResetCurrentWeek={sel.resetWeekPreservingDay}
+            />
+          )}
 
-          <TeacherPinModal
-            isOpen={teacherPinModalOpen}
-            onClose={() => setTeacherPinModalOpen(false)}
-            targetGroupName={teacherPinTargetGroup}
-            onSuccess={() => {
-              setToast("Доступ викладача активовано", "success");
-            }}
-          />
+          {teacherPinModalMounted && (
+            <TeacherPinModal
+              isOpen={teacherPinModalOpen}
+              onClose={() => setTeacherPinModalOpen(false)}
+              targetGroupName={teacherPinTargetGroup}
+              onSuccess={() => {
+                setToast("Доступ викладача активовано", "success");
+              }}
+            />
+          )}
 
-          <DatePickerModal
-            isOpen={datePickerOpen}
-            onClose={() => setDatePickerOpen(false)}
-            selectedDateIso={sel.activeDayDate}
-            todayDateIso={sel.todayActualIso}
-            semesterStartIso={semesterStart}
-            minDateIso={sel.minDateIso}
-            maxDateIso={sel.maxDateIso}
-            onSelectDate={sel.handleDatePickerSelect}
-          />
+          {datePickerMounted && (
+            <DatePickerModal
+              isOpen={datePickerOpen}
+              onClose={() => setDatePickerOpen(false)}
+              selectedDateIso={sel.activeDayDate}
+              todayDateIso={sel.todayActualIso}
+              semesterStartIso={semesterStart}
+              minDateIso={sel.minDateIso}
+              maxDateIso={sel.maxDateIso}
+              onSelectDate={sel.handleDatePickerSelect}
+            />
+          )}
 
           {guideHubMounted && (
             <GuideHubModal

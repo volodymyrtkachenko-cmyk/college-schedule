@@ -249,8 +249,10 @@ function makeWeekPayload(mondayIso, subjectName, weekType = "numerator") {
   ];
 }
 
-test("cross-week fallback during normal fetch never flashes isUsingFallbackCache banner", async () => {
-  const nov16Week = makeWeekPayload("2026-11-16", "Математика", "denominator");
+async function verifyPendingWeek(exact) {
+  const saved = exact
+    ? makeWeekPayload("2026-11-09", "Фізика", "numerator")
+    : makeWeekPayload("2026-11-16", "Математика", "denominator");
   const localStorage = createMemoryStorage({
     "schedule:setupComplete": "1",
     "schedule:mode": "student",
@@ -258,8 +260,8 @@ test("cross-week fallback during normal fetch never flashes isUsingFallbackCache
     "schedule:groups": JSON.stringify([{ id: 15, name: "85" }]),
     "schedule:teachers": JSON.stringify([{ id: 1, name: "Іванов І.І." }]),
     "schedule:semesterStart": "2026-08-31",
-    "schedule:today:groupId:15:guest": JSON.stringify(nov16Week[0]),
-    "schedule:week:groupId:15:2026-11-16:guest": JSON.stringify(nov16Week),
+    "schedule:today:groupId:15:guest": JSON.stringify(saved[0]),
+    [`schedule:week:groupId:15:${saved[0].date}:guest`]: JSON.stringify(saved),
   });
   const { win, EventShim, CustomEventShim } = createWindowEventBus(localStorage, "/group/85");
 
@@ -300,20 +302,30 @@ test("cross-week fallback during normal fetch never flashes isUsingFallbackCache
       mod.useSchedule(anchor, false, [{ id: 15, name: "85" }], [{ id: 1, name: "Іванов І.І." }], 15)
     );
 
-  // While fetch for uncached 2026-11-09 is in-flight, fallback renders optimistically WITHOUT banner
+  // The displayed week is usable before the network response.
   let state = await flushAsyncAndRender(render, 2);
+  assert.equal(state.loading, false);
   assert.equal(state.week.length, 1);
+  assert.equal(state.week[0].lessons[0].subject_name, exact ? "Фізика" : "Математика");
+  const shown = state.week;
   assert.equal(state.week[0].date, "2026-11-09");
   assert.equal(state.isUsingFallbackCache, false, "must NOT show server-unavailable banner while fetch is still pending");
 
-  // Once 200 arrives, fresh data replaces fallback and banner remains off
+  // Unchanged data should not remount the lessons.
   resolveWeek();
   state = await flushAsyncAndRender(render, 6);
   assert.equal(state.week[0].lessons[0].subject_name, "Фізика");
   assert.equal(state.isUsingFallbackCache, false);
 
+  if (exact) assert.equal(state.week, shown);
   harness.unmount();
-});
+}
+
+test("cross-week fallback during normal fetch never flashes isUsingFallbackCache banner",
+  () => verifyPendingWeek(false));
+
+test("an exact cached week is visible before fetch and retained after an identical response",
+  () => verifyPendingWeek(true));
 
 test("isUsingFallbackCache turns on ONLY if fetch fails on cross-week fallback and clears cleanly on retry", async () => {
   const nov16Week = makeWeekPayload("2026-11-16", "Математика", "denominator");

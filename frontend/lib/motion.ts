@@ -89,6 +89,16 @@ export function computeMobileSwipeEntryOffset(
   return slideDir * 22;
 }
 
+/** Ignore diagonal scrolling and stale velocity from a drag that ended in a pause. */
+export function daySwipeDirection(dx: number, dy: number, elapsedMs: number, velocity: number): -1 | 0 | 1 {
+  const distance = Math.abs(dx);
+  if (distance <= Math.abs(dy) * 1.25) return 0;
+  const flick = (elapsedMs < 280 && distance > 22) ||
+    (distance > 18 && Math.abs(velocity) > 0.35 && velocity * dx > 0);
+  if (distance <= 42 && !flick) return 0;
+  return dx < 0 ? 1 : -1;
+}
+
 export interface DaySwitchChoreography {
   normalizedDir: -1 | 1;
   exitOffsetPx: number;

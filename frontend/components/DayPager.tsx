@@ -1,15 +1,14 @@
 "use client";
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useMemo } from "react";
 import { ScheduleResponse, Lesson } from "../lib/api";
 
-const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import { LessonCard, QuickJumpTarget } from "./LessonCard";
 import type { SubjectHubTarget } from "../lib/schedule";
 import { SchedulePeriodCard } from "./SchedulePeriodCard";
 import { UKR_WEEKDAY_LONG_FMT, UKR_DAY_MONTH_LONG_FMT } from "../lib/date";
 import { calendarDateIsoToUtcDate } from "../lib/calendarDate";
-import { computeMobileSwipeEntryOffset } from "../lib/motion";
+import { useDaySwipe } from "./schedule/useDaySwipe";
 
 function formatDayParts(dateStr?: string): { weekday: string; dayMonth: string } {
   if (!dateStr) return { weekday: "", dayMonth: "" };
@@ -82,336 +81,13 @@ export const DayPager = memo(function DayPager({
   maxDateIso?: string | null;
   onOpenSubjectHub?: (target: SubjectHubTarget) => void;
 }) {
-  // Touch swipe handling with live finger tracking, mid-flight interruptibility & WAAPI handoff
-  const containerRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const stageAnimRef = useRef<Animation | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const resetTimerRef = useRef<number | null>(null);
-  const awaitingDateResetRef = useRef(false);
-  const pendingTranslateRef = useRef<number>(0);
-  const dragBaseOffsetRef = useRef<number>(0);
-  const committedSwipeRef = useRef<{ dir: -1 | 1; releasedOffset: number } | null>(null);
-  const prevRenderedKeyRef = useRef<string>(`${scheduleMode}-${schedule.date}`);
-  const transitionCleanupRef = useRef<(() => void) | null>(null);
-  const touchStartRef = useRef<{
-    x: number;
-    y: number;
-    time: number;
-    lastX: number;
-    lastTime: number;
-    vx: number;
-    lockedAxis: "x" | "y" | null;
-    isHoriz: boolean;
-  } | null>(null);
-
-  const readLiveTranslateX = (el: HTMLElement | null): number => {
-    if (!el || typeof window === "undefined") return 0;
-    try {
-      const matrixStr = window.getComputedStyle(el).transform;
-      if (!matrixStr || matrixStr === "none") return 0;
-      if (typeof DOMMatrixReadOnly !== "undefined") {
-        const val = new DOMMatrixReadOnly(matrixStr).m41;
-        return Number.isFinite(val) ? val : 0;
-      }
-    } catch {
-      return 0;
-    }
-    return 0;
-  };
-
-  const cancelPendingMotion = useCallback(() => {
-    awaitingDateResetRef.current = false;
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (resetTimerRef.current !== null) {
-      window.clearTimeout(resetTimerRef.current);
-      resetTimerRef.current = null;
-    }
-    if (transitionCleanupRef.current) {
-      transitionCleanupRef.current();
-      transitionCleanupRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      cancelPendingMotion();
-      stageAnimRef.current?.cancel();
-      stageAnimRef.current = null;
-    };
-  }, [cancelPendingMotion]);
-
-  useIsomorphicLayoutEffect(() => {
-    const currentKey = `${scheduleMode}-${schedule.date}`;
-    const isDateChange = prevRenderedKeyRef.current !== currentKey;
-    prevRenderedKeyRef.current = currentKey;
-
-    const swipeInfo = committedSwipeRef.current;
-    committedSwipeRef.current = null;
-
-    if (awaitingDateResetRef.current) {
-      awaitingDateResetRef.current = false;
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
-        resetTimerRef.current = null;
-      }
-    }
-
-    pendingTranslateRef.current = 0;
-    dragBaseOffsetRef.current = 0;
-    const el = containerRef.current;
-    if (el) {
-      el.style.transition = "";
-      el.style.transform = "";
-      el.style.willChange = "";
-    }
-
-    if (!isDateChange) return;
-
-    stageAnimRef.current?.cancel();
-    stageAnimRef.current = null;
-
-    if (shouldReduceMotion) return;
-    const stageEl = stageRef.current;
-    if (!stageEl || typeof stageEl.animate !== "function") return;
-
-    const dir: -1 | 0 | 1 = swipeInfo
-      ? swipeInfo.dir
-      : daySlideDir > 0
-      ? 1
-      : daySlideDir < 0
-      ? -1
-      : 0;
-    if (dir === 0) return;
-
-    const startX = computeMobileSwipeEntryOffset(dir, swipeInfo?.releasedOffset ?? 0);
-    const anim = stageEl.animate(
-      [
-        { transform: `translate3d(${startX}px, 0, 0)`, opacity: swipeInfo ? 0.72 : 0.62 },
-        { transform: "translate3d(0, 0, 0)", opacity: 1 },
-      ],
-      {
-        duration: swipeInfo ? 195 : 180,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        fill: "none",
-      },
-    );
-    stageAnimRef.current = anim;
-    anim.onfinish = () => {
-      if (stageAnimRef.current === anim) stageAnimRef.current = null;
-    };
-    anim.oncancel = () => {
-      if (stageAnimRef.current === anim) stageAnimRef.current = null;
-    };
-  }, [scheduleMode, schedule.date, daySlideDir, shouldReduceMotion]);
-
-  const snapContainerBack = useCallback(
-    (animate: boolean) => {
-      cancelPendingMotion();
-      dragBaseOffsetRef.current = 0;
-      const el = containerRef.current;
-      if (!el) return;
-
-      const clearStyles = () => {
-        pendingTranslateRef.current = 0;
-        el.style.transition = "";
-        el.style.transform = "";
-        el.style.willChange = "";
-      };
-
-      if (!animate) {
-        clearStyles();
-        return;
-      }
-
-      el.style.willChange = "transform";
-      el.style.transition = "transform 210ms cubic-bezier(0.22, 1, 0.36, 1)";
-      el.style.transform = "translate3d(0, 0, 0)";
-
-      const onEnd = (ev: TransitionEvent) => {
-        if (ev.target === el && ev.propertyName === "transform") {
-          clearStyles();
-          el.removeEventListener("transitionend", onEnd);
-          if (transitionCleanupRef.current === cleanup) {
-            transitionCleanupRef.current = null;
-          }
-          if (resetTimerRef.current !== null) {
-            window.clearTimeout(resetTimerRef.current);
-            resetTimerRef.current = null;
-          }
-        }
-      };
-
-      const cleanup = () => {
-        el.removeEventListener("transitionend", onEnd);
-      };
-
-      transitionCleanupRef.current = cleanup;
-      el.addEventListener("transitionend", onEnd);
-      resetTimerRef.current = window.setTimeout(() => {
-        cleanup();
-        if (transitionCleanupRef.current === cleanup) {
-          transitionCleanupRef.current = null;
-        }
-        resetTimerRef.current = null;
-        clearStyles();
-      }, 250);
-    },
-    [cancelPendingMotion],
-  );
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1 || (e.target instanceof Element && e.target.closest("dialog"))) return;
-
-    let capturedX = 0;
-    if (stageAnimRef.current?.playState === "running") {
-      capturedX += readLiveTranslateX(stageRef.current);
-      stageAnimRef.current.cancel();
-      stageAnimRef.current = null;
-    }
-    if (transitionCleanupRef.current && containerRef.current) {
-      capturedX += readLiveTranslateX(containerRef.current);
-    }
-
-    cancelPendingMotion();
-    const clampedBase = Math.max(-96, Math.min(96, capturedX));
-    dragBaseOffsetRef.current = clampedBase;
-    pendingTranslateRef.current = clampedBase;
-
-    const containerEl = containerRef.current;
-    if (containerEl && clampedBase !== 0) {
-      containerEl.style.willChange = "transform";
-      containerEl.style.transition = "none";
-      containerEl.style.transform = `translate3d(${clampedBase}px, 0, 0)`;
-    }
-
-    const target = e.target as HTMLElement | null;
-    const scrollable = target?.closest?.(
-      ".overflow-x-auto, .overflow-x-scroll, [data-scroll-x]",
-    ) as HTMLElement | null;
-    const isHoriz = Boolean(scrollable && scrollable.scrollWidth > scrollable.clientWidth);
-    const now = performance.now();
-    const clientX = e.touches[0].clientX;
-
-    touchStartRef.current = {
-      x: clientX,
-      y: e.touches[0].clientY,
-      time: now,
-      lastX: clientX,
-      lastTime: now,
-      vx: 0,
-      lockedAxis: null,
-      isHoriz,
-    };
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    const start = touchStartRef.current;
-    if (!start || start.isHoriz || e.touches.length === 0) return;
-
-    const clientX = e.touches[0].clientX;
-    const clientY = e.touches[0].clientY;
-    const diffX = clientX - start.x;
-    const diffY = clientY - start.y;
-
-    if (start.lockedAxis === null && (Math.abs(diffX) > 8 || Math.abs(diffY) > 8)) {
-      start.lockedAxis = Math.abs(diffX) > Math.abs(diffY) * 1.1 ? "x" : "y";
-      if (start.lockedAxis === "y" && dragBaseOffsetRef.current !== 0) {
-        dragBaseOffsetRef.current = 0;
-        snapContainerBack(true);
-      }
-    }
-    if (start.lockedAxis !== "x") return;
-
-    const now = performance.now();
-    const dt = now - start.lastTime;
-    if (dt > 4) {
-      start.vx = (clientX - start.lastX) / dt;
-      start.lastX = clientX;
-      start.lastTime = now;
-    }
-
-    const canAdvanceNext = Boolean(canNextDay && (!maxDateIso || schedule.date < maxDateIso));
-    const canAdvancePrev = Boolean(canPrevDay && (!minDateIso || schedule.date > minDateIso));
-    const rawTarget = dragBaseOffsetRef.current + diffX * 0.65;
-    const allowedInDirection = rawTarget < 0 ? canAdvanceNext : canAdvancePrev;
-
-    pendingTranslateRef.current = allowedInDirection
-      ? rawTarget
-      : Math.sign(rawTarget) * Math.min(44, Math.abs(rawTarget) * 0.35);
-
-    if (rafRef.current === null) {
-      rafRef.current = window.requestAnimationFrame(() => {
-        rafRef.current = null;
-        const el = containerRef.current;
-        if (!el) return;
-        el.style.willChange = "transform";
-        el.style.transition = "none";
-        el.style.transform = `translate3d(${pendingTranslateRef.current}px, 0, 0)`;
-      });
-    }
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
-    dragBaseOffsetRef.current = 0;
-    if (!start || start.isHoriz || start.lockedAxis !== "x" || e.changedTouches.length === 0) {
-      if (pendingTranslateRef.current !== 0) {
-        snapContainerBack(true);
-      }
-      return;
-    }
-
-    const touch = e.changedTouches[0];
-    const diffX = touch.clientX - start.x;
-    const diffY = touch.clientY - start.y;
-    const elapsed = performance.now() - start.time;
-
-    const isHorizontal = Math.abs(diffX) > Math.abs(diffY) * 1.25;
-    const isFlick =
-      (elapsed < 280 && Math.abs(diffX) > 22) ||
-      (Math.abs(start.vx) > 0.35 && Math.abs(diffX) > 18);
-    const isDrag = Math.abs(diffX) > 42;
-
-    const canAdvanceNext = Boolean(canNextDay && (!maxDateIso || schedule.date < maxDateIso));
-    const canAdvancePrev = Boolean(canPrevDay && (!minDateIso || schedule.date > minDateIso));
-    const wantsNext = diffX < 0;
-
-    if (isHorizontal && (isFlick || isDrag) && (wantsNext ? canAdvanceNext : canAdvancePrev)) {
-      const releasedOffset = pendingTranslateRef.current;
-      cancelPendingMotion();
-      committedSwipeRef.current = {
-        dir: wantsNext ? 1 : -1,
-        releasedOffset,
-      };
-      pendingTranslateRef.current = 0;
-      awaitingDateResetRef.current = true;
-      resetTimerRef.current = window.setTimeout(() => {
-        if (awaitingDateResetRef.current) {
-          awaitingDateResetRef.current = false;
-          committedSwipeRef.current = null;
-          snapContainerBack(true);
-        }
-      }, 260);
-      if (wantsNext) {
-        onNextDay?.();
-      } else {
-        onPrevDay?.();
-      }
-    } else {
-      snapContainerBack(true);
-    }
-  };
-
-  const handleTouchCancel = () => {
-    touchStartRef.current = null;
-    dragBaseOffsetRef.current = 0;
-    snapContainerBack(true);
-  };
+  const { stageRef, handlers } = useDaySwipe({
+    dayKey: `${scheduleMode}-${schedule.date}`,
+    daySlideDir,
+    shouldReduceMotion,
+    next: canNextDay && (!maxDateIso || schedule.date < maxDateIso) ? onNextDay : undefined,
+    previous: canPrevDay && (!minDateIso || schedule.date > minDateIso) ? onPrevDay : undefined,
+  });
 
   const orderedLessons = useMemo(() => {
     return [...schedule.lessons].sort(
@@ -437,12 +113,8 @@ export const DayPager = memo(function DayPager({
 
   return (
     <div
-      ref={containerRef}
       id="day-pager-content"
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={handleTouchCancel}
+      {...handlers}
       className="w-full min-w-0 touch-pan-y flex flex-col flex-1 min-h-[calc(100dvh-12rem)] overflow-x-clip [contain:layout_style]"
     >
       {isWeekend && (

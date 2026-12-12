@@ -8,12 +8,17 @@ import {
   invalidateGroupStatusCache,
 } from "./api";
 import { purgePrivateClientCaches } from "./api/authStorage";
+import {
+  buildScheduleStorageKeys,
+  clearWeekMemory,
+  isWeekFresh,
+  resolveCachedScheduleSnapshot,
+  storeScheduleWeek,
+} from "./schedule/scheduleCache";
 import { useAuth } from "./auth";
 import {
   addDaysToCalendarIso,
   calendarDateIsoToUtcDate,
-  diffCalendarWeeks,
-  getCalendarWeekdayMon0,
   parseCalendarDateIso,
 } from "./calendarDate";
 import { formatKyivDateIso } from "./date";
@@ -59,42 +64,9 @@ function matchEntityFromPathname(
   return null;
 }
 
-const memoryCache = new Map<
-  string,
-  { time: number; today: ScheduleResponse; week: ScheduleResponse[]; rawJson: string }
->();
-const CACHE_TTL = 1000 * 60 * 5; // 5 хвилин без зайвих фонових запитів
-
 export function clearScheduleLocalStorageCache() {
-  memoryCache.clear();
+  clearWeekMemory();
   purgePrivateClientCaches();
-}
-
-/**
- * Очищає застарілі тижні з localStorage (зберігає лише останні maxWeeksToKeep тижнів),
- * щоб сховище браузера на мобільних телефонах не роздувалося.
- */
-function pruneOldScheduleCache(targetKey: string, maxWeeksToKeep = 6) {
-  if (typeof window === "undefined") return;
-  try {
-    const prefix = `schedule:week:${targetKey}:`;
-    const entries: { key: string; date: string }[] = [];
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (k && k.startsWith(prefix)) {
-        const m = k.match(/:(\d{4}-\d{2}-\d{2})/);
-        entries.push({ key: k, date: m ? m[1] : "" });
-      }
-    }
-    if (entries.length > maxWeeksToKeep) {
-      entries.sort((a, b) => a.date.localeCompare(b.date));
-      const toRemove = entries.slice(0, entries.length - maxWeeksToKeep);
-      for (const item of toRemove) {
-        window.localStorage.removeItem(item.key);
-        window.localStorage.removeItem(`schedule:fetched_at:${item.key}`);
-      }
-    }
-  } catch {}
 }
 
 /**
@@ -165,7 +137,7 @@ export function pruneGroupAuxiliaryCaches(
  * і не блимав перед очима користувача під час фонової синхронізації.
  */
 export function invalidateScheduleCache(forceClearStorage = false) {
-  memoryCache.clear();
+  clearWeekMemory();
   invalidateEtagCache();
   invalidateGroupStatusCache();
   if (forceClearStorage) {
@@ -197,270 +169,6 @@ const useIsomorphicLayoutEffect =
 const EMPTY_DIRECTORY: import("./api").ReferenceRecord[] = [];
 const EMPTY_SCHEDULE_WEEK: ScheduleResponse[] = [];
 
-type CachedWeekSnapshot =
-  | {
-      kind: "memory";
-      today: ScheduleResponse | null;
-      week: ScheduleResponse[];
-      rawJson: string;
-      isFresh: boolean;
-    }
-  | {
-      kind: "storage" | "ssr";
-      today: ScheduleResponse | null;
-      week: ScheduleResponse[];
-      rawJson: string;
-    }
-  | {
-      kind: "fallback";
-      today: ScheduleResponse | null;
-      week: ScheduleResponse[];
-      rawJson: string;
-      isSameWeek: boolean;
-    };
-
-function getScheduleAuthSignature(
-  mode: "student" | "teacher",
-  groupId: number | null,
-  teacherId: number | null
-): string {
-  if (typeof window === "undefined") return "guest";
-  try {
-    const uid = window.localStorage.getItem("schedule:classroom_google_user_id") || "";
-    const email = window.localStorage.getItem("schedule:classroom_linked_email") || "";
-    const linkedGid = window.localStorage.getItem("schedule:classroom_linked_group_id") || "";
-    const pin = window.localStorage.getItem("college_schedule_teacher_pin") ? "pin" : "";
-    const adminSess = window.localStorage.getItem("schedule:has_admin_session") ? "adm" : "";
-    const hasAuth = Boolean(
-      adminSess ||
-        (mode === "teacher" && pin) ||
-        (mode === "student" && (uid || email) && (!linkedGid || Number(linkedGid) === groupId))
-    );
-    return hasAuth ? `auth:${uid}:${email}:${linkedGid}:${pin}:${adminSess}` : "guest";
-  } catch {
-    return "guest";
-  }
-}
-
-function buildScheduleStorageKeys(params: {
-  mode: "student" | "teacher";
-  groupId: number | null;
-  teacherId: number | null;
-  dateKey: string;
-  includeCancelled: boolean;
-}) {
-  const { mode, groupId, teacherId, dateKey, includeCancelled } = params;
-  const authSig = getScheduleAuthSignature(mode, groupId, teacherId);
-  const storageTier = authSig.startsWith("auth:") ? ":auth" : ":guest";
-  const targetKey = mode === "student" ? `groupId:${groupId}` : `teacherId:${teacherId}`;
-  const cancelSuffix = includeCancelled ? ":all" : "";
-  const todayKey = `schedule:today:${targetKey}${cancelSuffix}${storageTier}`;
-  const weekKey = `schedule:week:${targetKey}:${dateKey}${cancelSuffix}${storageTier}`;
-  const memKey = `${todayKey}|${weekKey}|${authSig}`;
-  return { authSig, storageTier, targetKey, cancelSuffix, todayKey, weekKey, memKey };
-}
-
-function findFallbackScheduleFromStorage(params: {
-  targetKey: string;
-  dateKey: string;
-  cancelSuffix: string;
-  storageTier: string;
-  includeCancelled: boolean;
-}): Extract<CachedWeekSnapshot, { kind: "fallback" }> | null {
-  const { targetKey, dateKey, cancelSuffix, storageTier, includeCancelled } = params;
-  try {
-    const tiers = storageTier === ":auth" ? [":auth", ":guest"] : [":guest"];
-    for (const tier of tiers) {
-      const exactRaw = window.localStorage.getItem(
-        `schedule:week:${targetKey}:${dateKey}${cancelSuffix}${tier}`
-      );
-      if (exactRaw) {
-        const parsedWeek = JSON.parse(exactRaw) as ScheduleResponse[];
-        if (Array.isArray(parsedWeek) && parsedWeek.length > 0) {
-          return {
-            kind: "fallback",
-            today: parsedWeek[0],
-            week: parsedWeek,
-            rawJson: exactRaw,
-            isSameWeek: true,
-          };
-        }
-      }
-    }
-
-    // Never present a remapped week as editable lessons in the admin view.
-    if (includeCancelled) return null;
-    const prefix = `schedule:week:${targetKey}:`;
-    let bestDate = "";
-    let bestRaw: string | null = null;
-    let bestSameParity = false;
-    let bestWeekDist = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (!k || !k.startsWith(prefix)) continue;
-      if (storageTier === ":guest" && k.endsWith(":auth")) continue;
-      const isAllKey = k.includes(":all:");
-      if (Boolean(includeCancelled) !== isAllKey) continue;
-      const m = k.match(/:(\d{4}-\d{2}-\d{2})(?::|$)/);
-      const dStr = m?.[1] ?? "";
-      if (!dStr) continue;
-      const weekDist = Math.abs(diffCalendarWeeks(dStr, dateKey));
-      const sameParity = weekDist % 2 === 0;
-      const isBetter =
-        !bestRaw ||
-        (sameParity !== bestSameParity
-          ? sameParity
-          : weekDist !== bestWeekDist
-            ? weekDist < bestWeekDist
-            : dStr > bestDate);
-      if (isBetter) {
-        bestDate = dStr;
-        bestRaw = window.localStorage.getItem(k);
-        bestSameParity = sameParity;
-        bestWeekDist = weekDist;
-      }
-    }
-
-    if (bestRaw) {
-      const parsedWeek = JSON.parse(bestRaw) as ScheduleResponse[];
-      if (Array.isArray(parsedWeek) && parsedWeek.length > 0) {
-        const isSameWeek = bestDate === dateKey;
-        const remappedWeek: ScheduleResponse[] = parsedWeek.map((dayItem, idx) => {
-          const mappedIso = addDaysToCalendarIso(dateKey, idx);
-          const safeLessons = isSameWeek
-            ? dayItem.lessons
-            : (dayItem.lessons || [])
-                .filter((l) => !l.is_replacement && !l.is_cancelled && !l.event_type && !l.moved_to_date)
-                .map((l) => {
-                  if (!l.note || !l.note.includes("[TASK")) return l;
-                  const cleanedNote = l.note
-                    .split("\n")
-                    .filter((line) => !line.trim().startsWith("[TASK"))
-                    .join("\n")
-                    .trim();
-                  return { ...l, note: cleanedNote || null };
-                });
-          return {
-            ...dayItem,
-            estimatedFrom: isSameWeek ? undefined : dayItem.date,
-            date: mappedIso,
-            lessons: safeLessons,
-          };
-        });
-        return {
-          kind: "fallback",
-          today: remappedWeek[0] ?? null,
-          week: remappedWeek,
-          rawJson: JSON.stringify(remappedWeek),
-          isSameWeek,
-        };
-      }
-    }
-  } catch {}
-  return null;
-}
-
-function resolveCachedScheduleSnapshot(params: {
-  mode: "student" | "teacher";
-  groupId: number | null;
-  teacherId: number | null;
-  dateKey: string;
-  includeCancelled: boolean;
-  matchesInitialSsrSeed: boolean;
-  initialWeek: ScheduleResponse[];
-  initialWeekJson: string;
-  initialSeedToday: ScheduleResponse | null;
-}): {
-  keys: ReturnType<typeof buildScheduleStorageKeys>;
-  snapshot: CachedWeekSnapshot | null;
-} {
-  const {
-    mode,
-    groupId,
-    teacherId,
-    dateKey,
-    includeCancelled,
-    matchesInitialSsrSeed,
-    initialWeek,
-    initialWeekJson,
-    initialSeedToday,
-  } = params;
-  const keys = buildScheduleStorageKeys({
-    mode,
-    groupId,
-    teacherId,
-    dateKey,
-    includeCancelled,
-  });
-
-  const memCached = memoryCache.get(keys.memKey);
-  if (memCached) {
-    return {
-      keys,
-      snapshot: {
-        kind: "memory",
-        today: memCached.today,
-        week: memCached.week,
-        rawJson: memCached.rawJson,
-        isFresh: Date.now() - memCached.time < CACHE_TTL,
-      },
-    };
-  }
-
-  try {
-    const cachedToday = window.localStorage.getItem(keys.todayKey);
-    const cachedWeek = window.localStorage.getItem(keys.weekKey);
-    if (cachedWeek) {
-      const parsedWeek = JSON.parse(cachedWeek) as ScheduleResponse[];
-      if (Array.isArray(parsedWeek) && parsedWeek.length > 0) {
-        const todayIso = formatKyivDateIso(new Date());
-        const parsedToday = cachedToday
-          ? (JSON.parse(cachedToday) as ScheduleResponse)
-          : (parsedWeek.find((d) => d.date === todayIso) ?? parsedWeek[0]);
-        return {
-          keys,
-          snapshot: {
-            kind: "storage",
-            today: parsedToday,
-            week: parsedWeek,
-            rawJson: cachedWeek,
-          },
-        };
-      }
-    }
-  } catch {
-    try {
-      window.localStorage.removeItem(keys.todayKey);
-      window.localStorage.removeItem(keys.weekKey);
-    } catch {}
-  }
-
-  if (matchesInitialSsrSeed && keys.storageTier === ":guest") {
-    return {
-      keys,
-      snapshot: {
-        kind: "ssr",
-        today: initialSeedToday,
-        week: initialWeek,
-        rawJson: initialWeekJson,
-      },
-    };
-  }
-
-  const fallback = findFallbackScheduleFromStorage({
-    targetKey: keys.targetKey,
-    dateKey,
-    cancelSuffix: keys.cancelSuffix,
-    storageTier: keys.storageTier,
-    includeCancelled,
-  });
-  if (fallback) {
-    return { keys, snapshot: fallback };
-  }
-
-  return { keys, snapshot: null };
-}
-
 export function useSchedule(
   weekAnchorDate: Date,
   includeCancelled = false,
@@ -485,49 +193,27 @@ export function useSchedule(
     () => (initialWeek.length > 0 ? JSON.stringify(initialWeek) : ""),
     [initialWeek]
   );
-  const hasInitialGuestAuth =
-    typeof window === "undefined" ||
-    getScheduleAuthSignature(
-      initialMode ?? "student",
-      initialGroupId ?? null,
-      initialTeacherId ?? null
-    ) === "guest";
-  const hasInitialSeedOnMount = Boolean(
-    !includeCancelled &&
-      hasInitialGuestAuth &&
-      initialWeek.length > 0 &&
-      initialWeekStartIso &&
-      formatKyivDateIso(weekAnchorDate) === initialWeekStartIso &&
-      ((initialMode ?? "student") === "student" ? Boolean(initialGroupId) : Boolean(initialTeacherId))
-  );
-
   const [isSetupComplete, setIsSetupComplete] = useState<boolean>(Boolean(includeCancelled) || Boolean(user));
   const [mode, setMode] = useState<"student" | "teacher">(initialMode ?? "student");
   const [groups, setGroups] = useState<import("./api").ReferenceRecord[]>(initialGroups);
   const [teachers, setTeachers] = useState<import("./api").ReferenceRecord[]>(
-    initialTeachers.filter((t) => t.name && !t.name.includes("!"))
+    () => initialTeachers.filter((t) => t.name && !t.name.includes("!"))
   );
   const [groupId, setGroupId] = useState<number | null>(initialGroupId ?? null);
   const [teacherId, setTeacherId] = useState<number | null>(initialTeacherId ?? null);
-  const [today, setToday] = useState<ScheduleResponse | null>(() =>
-    hasInitialSeedOnMount ? initialSeedToday : null
-  );
-  const [week, setWeek] = useState<ScheduleResponse[]>(() =>
-    hasInitialSeedOnMount ? initialWeek : []
-  );
+  const [today, setToday] = useState<ScheduleResponse | null>(null);
+  const [week, setWeek] = useState<ScheduleResponse[]>([]);
   const [semesterStart, setSemesterStart] = useState<string | null>(null);
   const [loading, setLoading] = useState(() =>
-    Boolean(includeCancelled || initialGroupId || initialTeacherId) ? !hasInitialSeedOnMount : false
+    Boolean(includeCancelled || initialGroupId || initialTeacherId)
   );
   const [isSlowNetwork, setIsSlowNetwork] = useState(false);
   const [isUsingFallbackCache, setIsUsingFallbackCache] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isCacheFresh, setIsCacheFresh] = useState(false);
-  const [initialFetchSettled, setInitialFetchSettled] = useState(false);
   const lastNetworkFetchAtRef = useRef<number>(0);
 
   // Зберігаємо точний зліпок поточних даних на екрані, щоб не викликати setWeek/setToday, якщо дані з мережі не змінилися
-  const lastRenderedWeekJsonRef = useRef<string>(hasInitialSeedOnMount ? initialWeekJson : "");
+  const lastRenderedWeekJsonRef = useRef<string>("");
   const initialPathnameRef = useRef<string>(
     typeof window !== "undefined" ? window.location.pathname : ""
   );
@@ -577,79 +263,35 @@ export function useSchedule(
         }
       }
 
-      let resolvedMode: "student" | "teacher" = effectiveInitialMode ?? mode;
       if (effectiveInitialMode) {
         setMode(effectiveInitialMode);
       } else {
         const savedMode = window.localStorage.getItem("schedule:mode");
         if (savedMode === "student" || savedMode === "teacher") {
-          resolvedMode = savedMode;
           setMode(savedMode);
         }
       }
 
-      let resolvedGid = effectiveInitialGroupId ?? groupId;
       if (effectiveInitialGroupId) {
         setGroupId(effectiveInitialGroupId);
       } else {
         const savedGid = Number(window.localStorage.getItem("schedule:groupId"));
         if (savedGid > 0) {
-          resolvedGid = savedGid;
           setGroupId(savedGid);
         }
       }
 
-      let resolvedTid = effectiveInitialTeacherId ?? teacherId;
       if (effectiveInitialTeacherId) {
         setTeacherId(effectiveInitialTeacherId);
       } else {
         const savedTid = Number(window.localStorage.getItem("schedule:teacherId"));
         if (savedTid > 0) {
-          resolvedTid = savedTid;
           setTeacherId(savedTid);
         }
       }
 
       const savedSem = window.localStorage.getItem("schedule:semesterStart");
       if (parseCalendarDateIso(savedSem)) setSemesterStart(savedSem);
-
-      const uid = window.localStorage.getItem("schedule:classroom_google_user_id") || "";
-      const email = window.localStorage.getItem("schedule:classroom_linked_email") || "";
-      const linkedGid = window.localStorage.getItem("schedule:classroom_linked_group_id") || "";
-      const pin = window.localStorage.getItem("college_schedule_teacher_pin") ? "pin" : "";
-      const adminSess = window.localStorage.getItem("schedule:has_admin_session") ? "adm" : "";
-      const hasAuth = Boolean(
-        adminSess ||
-          (resolvedMode === "teacher" && pin) ||
-          (resolvedMode === "student" && (uid || email) && (!linkedGid || Number(linkedGid) === resolvedGid))
-      );
-      const storageTier = hasAuth ? ":auth" : ":guest";
-      const targetKey = resolvedMode === "student" ? `groupId:${resolvedGid}` : `teacherId:${resolvedTid}`;
-      const cancelSuffix = includeCancelled ? ":all" : "";
-      const dateKey = formatKyivDateIso(weekAnchorDate);
-
-      const todayKey = `schedule:today:${targetKey}${cancelSuffix}${storageTier}`;
-      const weekKey = `schedule:week:${targetKey}:${dateKey}${cancelSuffix}${storageTier}`;
-
-      const cachedToday = window.localStorage.getItem(todayKey);
-      const cachedWeek = window.localStorage.getItem(weekKey);
-      if (cachedWeek) {
-        const parsedWeek = JSON.parse(cachedWeek) as ScheduleResponse[];
-        if (Array.isArray(parsedWeek) && parsedWeek.length > 0) {
-          const todayIso = formatKyivDateIso(new Date());
-          const parsedToday = cachedToday
-            ? (JSON.parse(cachedToday) as ScheduleResponse)
-            : (parsedWeek.find((d) => d.date === todayIso) ?? parsedWeek[0]);
-          lastRenderedWeekJsonRef.current = cachedWeek;
-          setToday(parsedToday);
-          setWeek(parsedWeek);
-          setLoading(false);
-          const fetchedAt = Number(window.localStorage.getItem(`schedule:fetched_at:${weekKey}`) || "0");
-          if (fetchedAt > 0 && Date.now() - fetchedAt < 3 * 60 * 1000) {
-            setIsCacheFresh(true);
-          }
-        }
-      }
     } catch {}
   }, [initialGroupId, initialTeacherId, initialMode, includeCancelled, user]);
 
@@ -852,76 +494,35 @@ export function useSchedule(
 
   const activeTargetId = mode === "student" ? groupId : teacherId;
   const currentDateKey = formatKyivDateIso(weekAnchorDate);
-  const initialSyncKey =
-    hasInitialSeedOnMount && typeof window !== "undefined"
-      ? `${initialMode ?? "student"}:${
-          (initialMode ?? "student") === "student" ? initialGroupId : initialTeacherId
-        }:${formatKyivDateIso(weekAnchorDate)}:${includeCancelled ? 1 : 0}`
-      : "";
-  const [syncState, setSyncState] = useState<{ key: string; json: string }>(() => ({
-    key: initialSyncKey,
-    json: hasInitialSeedOnMount ? initialWeekJson : "",
-  }));
+  const directoryReady = !activeTargetId && (mode === "student" ? groups.length > 0 : teachers.length > 0);
+  const cacheRequest = useMemo(() => ({
+    mode,
+    groupId,
+    teacherId,
+    dateKey: currentDateKey,
+    includeCancelled,
+    matchesInitialSsrSeed: !includeCancelled && initialWeek.length > 0 &&
+      currentDateKey === initialWeekStartIso && mode === (initialMode ?? "student") &&
+      (mode === "student" ? groupId === initialGroupId : teacherId === initialTeacherId),
+    initialWeek,
+    initialWeekJson,
+    initialSeedToday,
+  }), [
+    mode, groupId, teacherId, currentDateKey, includeCancelled, initialWeek,
+    initialWeekStartIso, initialMode, initialGroupId, initialTeacherId, initialWeekJson, initialSeedToday,
+  ]);
 
-  const scheduleSyncKey =
-    typeof window !== "undefined" &&
-    (Boolean(includeCancelled) || isSetupComplete || Boolean(user)) &&
-    activeTargetId
-      ? `${mode}:${activeTargetId}:${currentDateKey}:${includeCancelled ? 1 : 0}`
-      : "";
-
-  if (scheduleSyncKey && scheduleSyncKey !== syncState.key) {
-    const matchesSeedNow =
-      !includeCancelled &&
-      initialWeek.length > 0 &&
-      Boolean(initialWeekStartIso) &&
-      currentDateKey === initialWeekStartIso &&
-      mode === (initialMode ?? "student") &&
-      (mode === "student" ? groupId === initialGroupId : teacherId === initialTeacherId);
-    const { snapshot } = resolveCachedScheduleSnapshot({
-      mode,
-      groupId,
-      teacherId,
-      dateKey: currentDateKey,
-      includeCancelled,
-      matchesInitialSsrSeed: matchesSeedNow,
-      initialWeek,
-      initialWeekJson,
-      initialSeedToday,
-    });
-    if (snapshot) {
-      const nextJson = snapshot.rawJson;
-      setSyncState({ key: scheduleSyncKey, json: nextJson });
-      if (nextJson !== lastRenderedWeekJsonRef.current) {
-        lastRenderedWeekJsonRef.current = nextJson;
-        if (snapshot.today) setToday(snapshot.today);
-        setWeek(snapshot.week);
-      }
-      setIsUsingFallbackCache(false);
-      setLoading(false);
-      setError(null);
-    } else {
-      setSyncState({ key: scheduleSyncKey, json: syncState.json });
-      setLoading(true);
-    }
-  }
-
-  useEffect(() => {
+  // Read the week once after commit and before paint. An interrupted render must
+  // never mark its data as visible or suppress an identical network response.
+  useIsomorphicLayoutEffect(() => {
     if (!includeCancelled && !isSetupComplete && !user) {
       return;
     }
-    if (mode === "student" && !groupId) {
+    if (mode === "student" ? !groupId : !teacherId) {
       lastRenderedWeekJsonRef.current = "";
       setWeek([]);
       setToday(null);
-      if (groups.length > 0) setLoading(false);
-      return;
-    }
-    if (mode === "teacher" && !teacherId) {
-      lastRenderedWeekJsonRef.current = "";
-      setWeek([]);
-      setToday(null);
-      if (teachers.length > 0) setLoading(false);
+      if (directoryReady) setLoading(false);
       return;
     }
 
@@ -945,8 +546,6 @@ export function useSchedule(
       prefetchTimer = setTimeout(() => {
         prefetchTimer = null;
         if (!isSubscribed) return;
-        const todayIsoNow = formatKyivDateIso(new Date());
-        const isWeekdayNow = getCalendarWeekdayMon0(todayIsoNow) < 5;
         for (const offsetDays of [-7, 7]) {
           const adjDateKey = addDaysToCalendarIso(dateKey, offsetDays);
           const adjKeys = buildScheduleStorageKeys({
@@ -956,14 +555,7 @@ export function useSchedule(
             dateKey: adjDateKey,
             includeCancelled,
           });
-          try {
-            const fetched = Number(window.localStorage.getItem(`schedule:fetched_at:${adjKeys.weekKey}`));
-            if (fetched && Date.now() - fetched < CACHE_TTL && window.localStorage.getItem(adjKeys.weekKey)) continue;
-          } catch {}
-          const cachedMem = memoryCache.get(adjKeys.memKey);
-          if (cachedMem && Date.now() - cachedMem.time < CACHE_TTL) {
-            continue;
-          }
+          if (isWeekFresh(adjKeys)) continue;
           const controller =
             typeof AbortController !== "undefined" ? new AbortController() : null;
           if (controller) prefetchControllers.push(controller);
@@ -978,31 +570,7 @@ export function useSchedule(
             .then((adjWeekResponse) => {
               if (!isSubscribed || controller?.signal.aborted) return;
               if (!Array.isArray(adjWeekResponse) || adjWeekResponse.length === 0) return;
-              const adjJson = JSON.stringify(adjWeekResponse);
-              const adjMatchingDay = isWeekdayNow
-                ? adjWeekResponse.find((d) => d.date === todayIsoNow)
-                : undefined;
-              const adjTodayResponse: ScheduleResponse = adjMatchingDay ??
-                adjWeekResponse[0] ?? {
-                  date: adjDateKey,
-                  week_type: "both",
-                  lessons: [],
-                };
-              try {
-                window.localStorage.setItem(adjKeys.weekKey, adjJson);
-                window.localStorage.setItem(`schedule:fetched_at:${adjKeys.weekKey}`, String(Date.now()));
-                pruneOldScheduleCache(adjKeys.targetKey, 6);
-              } catch {}
-              const liveSig = getScheduleAuthSignature(mode, groupId, teacherId);
-              const liveTier = liveSig.startsWith("auth:") ? ":auth" : ":guest";
-              const liveTodayKey = `schedule:today:${adjKeys.targetKey}${adjKeys.cancelSuffix}${liveTier}`;
-              const liveWeekKey = `schedule:week:${adjKeys.targetKey}:${adjDateKey}${adjKeys.cancelSuffix}${liveTier}`;
-              memoryCache.set(`${liveTodayKey}|${liveWeekKey}|${liveSig}`, {
-                time: Date.now(),
-                today: adjTodayResponse,
-                week: adjWeekResponse,
-                rawJson: adjJson,
-              });
+              storeScheduleWeek(adjKeys, adjWeekResponse, "prefetch");
             })
             .catch(() => {});
         }
@@ -1010,30 +578,11 @@ export function useSchedule(
     };
 
     const fetchSchedule = (forceNetwork = false, silentRevalidate = false) => {
-      const matchesInitialSsrSeed =
-        !includeCancelled &&
-        initialWeek.length > 0 &&
-        Boolean(initialWeekStartIso) &&
-        dateKey === initialWeekStartIso &&
-        mode === (initialMode ?? "student") &&
-        (mode === "student" ? groupId === initialGroupId : teacherId === initialTeacherId);
-
-      const { keys, snapshot } = resolveCachedScheduleSnapshot({
-        mode,
-        groupId,
-        teacherId,
-        dateKey,
-        includeCancelled,
-        matchesInitialSsrSeed,
-        initialWeek,
-        initialWeekJson,
-        initialSeedToday,
-      });
-      const { targetKey, todayKey, weekKey } = keys;
-
+      const { keys, snapshot } = resolveCachedScheduleSnapshot(cacheRequest);
       const hasCachedSchedule = Boolean(snapshot);
       const usedCrossWeekFallback = Boolean(snapshot?.kind === "fallback" && !snapshot.isSameWeek);
 
+      setError(null);
       if (snapshot) {
         if (lastRenderedWeekJsonRef.current !== snapshot.rawJson) {
           lastRenderedWeekJsonRef.current = snapshot.rawJson;
@@ -1044,20 +593,13 @@ export function useSchedule(
         setLoading(false);
         if (snapshot.kind === "memory" && !forceNetwork && snapshot.isFresh) {
           setIsSlowNetwork(false);
-          setIsCacheFresh(true);
-          setInitialFetchSettled(true);
           scheduleAdjacentPrefetch();
           return;
         }
       } else if (!silentRevalidate) {
+        lastRenderedWeekJsonRef.current = "";
         setLoading(true);
       }
-
-      setError(null);
-
-      const nowKyiv = new Date();
-      const todayIso = formatKyivDateIso(nowKyiv);
-      const isWeekday = getCalendarWeekdayMon0(todayIso) < 5;
 
       activeAbortController?.abort();
       const requestController =
@@ -1068,22 +610,9 @@ export function useSchedule(
         .week(targetGroupId, targetTeacherId, weekAnchorDate, includeCancelled, requestController?.signal)
         .then((weekResponse) => {
           if (!isSubscribed || requestController?.signal.aborted) return;
-          const matchingDay = isWeekday ? weekResponse.find((d) => d.date === todayIso) : undefined;
-          const todayResponse: ScheduleResponse = matchingDay ??
-            weekResponse[0] ?? {
-              date: todayIso,
-              week_type: "both",
-              lessons: [],
-            };
-
-          const incomingWeekJson = JSON.stringify(weekResponse);
-          const incomingTodayJson = JSON.stringify(todayResponse);
-
+          const { today: todayResponse, rawJson: incomingWeekJson } =
+            storeScheduleWeek(keys, weekResponse, "active");
           try {
-            window.localStorage.setItem(todayKey, incomingTodayJson);
-            window.localStorage.setItem(weekKey, incomingWeekJson);
-            window.localStorage.setItem(`schedule:fetched_at:${weekKey}`, String(Date.now()));
-            pruneOldScheduleCache(targetKey, 6);
             if (mode === "student" && targetGroupId) {
               const allLessons = weekResponse.flatMap((d) => d.lessons || []);
               window.localStorage.setItem(
@@ -1098,19 +627,6 @@ export function useSchedule(
             }
           } catch {}
 
-          const liveAuthSig = getScheduleAuthSignature(mode, groupId, teacherId);
-          const liveStorageTier = liveAuthSig.startsWith("auth:") ? ":auth" : ":guest";
-          const liveTodayKey = `schedule:today:${targetKey}${keys.cancelSuffix}${liveStorageTier}`;
-          const liveWeekKey = `schedule:week:${targetKey}:${dateKey}${keys.cancelSuffix}${liveStorageTier}`;
-          memoryCache.set(`${liveTodayKey}|${liveWeekKey}|${liveAuthSig}`, {
-            time: Date.now(),
-            today: todayResponse,
-            week: weekResponse,
-            rawJson: incomingWeekJson,
-          });
-
-          // КЛЮЧОВЕ ВИПРАВЛЕННЯ БЛІКУ:
-          // Оновлюємо React-стейт ТІЛЬКИ якщо розклад реально змінився порівняно з тим, що вже на екрані!
           if (lastRenderedWeekJsonRef.current !== incomingWeekJson) {
             lastRenderedWeekJsonRef.current = incomingWeekJson;
             setToday(todayResponse);
@@ -1118,8 +634,6 @@ export function useSchedule(
           }
 
           lastNetworkFetchAtRef.current = Date.now();
-          setIsCacheFresh(true);
-          setInitialFetchSettled(true);
           setIsUsingFallbackCache(false);
           setIsSlowNetwork(false);
           setError(null);
@@ -1127,7 +641,6 @@ export function useSchedule(
         })
         .catch(() => {
           if (!isSubscribed || requestController?.signal.aborted) return;
-          setInitialFetchSettled(true);
           setIsSlowNetwork(false);
           if (!hasCachedSchedule) {
             setError("Слабке з'єднання з інтернетом. Не вдалося завантажити розклад із сервера.");
@@ -1144,7 +657,7 @@ export function useSchedule(
 
     const handleScheduleRefresh = () => fetchSchedule(true, true);
     const handleClassroomAccessChange = () => {
-      memoryCache.clear();
+      clearWeekMemory();
       invalidateEtagCache();
       invalidateGroupStatusCache();
       fetchSchedule(true, true);
@@ -1192,8 +705,7 @@ export function useSchedule(
     };
   }, [
     isSetupComplete, mode, groupId, teacherId, weekAnchorDate, includeCancelled, user,
-    groups.length, teachers.length, initialMode, initialGroupId, initialTeacherId,
-    initialSeedToday, initialWeek, initialWeekJson, initialWeekStartIso,
+    directoryReady, cacheRequest,
   ]);
 
   useEffect(() => {
@@ -1326,8 +838,6 @@ export function useSchedule(
     loading,
     isSlowNetwork,
     isUsingFallbackCache,
-    isCacheFresh,
-    initialFetchSettled,
     error,
     setToday,
     setWeek,
