@@ -7,6 +7,7 @@ import { DesktopDaySelector } from "./DesktopDaySelector";
 import { LearningModeBadge } from "./LearningModeBadge";
 
 interface DesktopFocusDaySwitcherProps {
+  actions?: React.ReactNode;
   visible: boolean;
   shouldReduceMotion: boolean;
   mode: "student" | "teacher";
@@ -23,6 +24,7 @@ interface DesktopFocusDaySwitcherProps {
 }
 
 export function DesktopFocusDaySwitcher({
+  actions,
   visible,
   shouldReduceMotion,
   mode,
@@ -63,8 +65,8 @@ export function DesktopFocusDaySwitcher({
       className="desktop-focus-switcher w-full"
     >
       <div className="desktop-focus-switcher-inner">
-        <div className="desktop-focus-switcher-card rounded-2xl border border-sys-border bg-sys-card p-4 shadow-sm">
-          <div className="flex items-center justify-between pb-3 mb-3 border-b border-sys-border/50">
+        <div className="desktop-focus-switcher-card rounded-2xl border border-sys-border bg-sys-card px-4 py-2">
+          <div className="flex items-center justify-between pb-1 mb-1 border-b border-sys-border/50">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-bold uppercase tracking-wider text-sys-text-muted shrink-0">
                 {currentWeekNumber ? `${currentWeekNumber} ТИЖДЕНЬ` : "РОЗКЛАД"}
@@ -85,6 +87,7 @@ export function DesktopFocusDaySwitcher({
 
             <div className="flex items-center gap-2 shrink-0">
               <LearningModeBadge data={learningModeBadge} />
+              {visible && actions}
               {mode !== "teacher" && (
                 <button
                   type="button"

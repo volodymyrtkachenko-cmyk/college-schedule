@@ -38,7 +38,7 @@ export const ScheduleDay = memo(function ScheduleDay({
   onQuickJump,
   hideHeaderOnMobile = false,
   actions,
-  timeline,
+  focusRequest,
   hideDayTitle = false,
   currentTeacherId,
   currentTeacherName,
@@ -64,7 +64,7 @@ export const ScheduleDay = memo(function ScheduleDay({
   onQuickJump?: (target: QuickJumpTarget) => void;
   hideHeaderOnMobile?: boolean;
   actions?: React.ReactNode;
-  timeline?: React.ReactNode;
+  focusRequest?: React.ReactNode;
   hideDayTitle?: boolean;
   currentTeacherId?: number | null;
   currentTeacherName?: string | null;
@@ -457,7 +457,7 @@ export const ScheduleDay = memo(function ScheduleDay({
 
     return (
       <>
-        {phase !== "exit" && timeline}
+        {phase !== "exit" && focusRequest}
         {orderedTargetLessons.length ? (
           <div className="schedule-day-stack flex flex-col">
             {orderedTargetLessons.map((lesson, idx) => {

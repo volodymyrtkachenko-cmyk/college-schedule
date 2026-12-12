@@ -189,7 +189,7 @@ export function SubgroupTeacherBlock({
                     }`}
                   >
                     <span
-                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                      className={`hidden sm:block h-1.5 w-1.5 rounded-full shrink-0 ${
                         effectiveSubgroup === subNum ? "bg-sys-accent" : "bg-sys-text-muted/60"
                       }`}
                       aria-hidden="true"
@@ -247,11 +247,11 @@ export function SubgroupTeacherBlock({
           return (
             <div
               key={idx}
-              className={`flex items-center justify-between gap-x-2 w-full transition-opacity ${
+              className={`flex flex-wrap items-center gap-x-2 gap-y-1 w-full transition-opacity ${
                 isFaded ? "opacity-50 hover:opacity-80" : "opacity-100"
               }`}
             >
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 mr-1">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-[1_1_9rem]">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -261,21 +261,21 @@ export function SubgroupTeacherBlock({
                   }}
                   title={effectiveSubgroup === subNum ? "Ваша підгрупа (натисніть для скидання)" : `Обрати ${subNum} підгрупу`}
                   aria-label={effectiveSubgroup === subNum ? "Ваша підгрупа (натисніть для скидання)" : `Обрати ${subNum} підгрупу`}
-                  className={`inline-flex shrink-0 items-center gap-1.5 h-6 px-2 rounded-md border text-xs font-semibold whitespace-nowrap active:scale-95 transition-colors duration-fast ease-smooth shadow-2xs ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 min-h-7 px-1.5 rounded-md border text-xs font-semibold whitespace-nowrap active:scale-95 transition-colors duration-fast ease-smooth shadow-2xs ${
                     effectiveSubgroup === subNum
                       ? "border-sys-accent/35 bg-sys-accent/15 text-sys-accent hover:bg-sys-accent/25"
                       : "bg-sys-bg/80 border-sys-border text-sys-text-secondary hover:text-sys-text-primary hover:border-sys-accent/40 hover:bg-sys-accent/5"
                   }`}
                 >
                   <span
-                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                    className={`hidden sm:block h-1.5 w-1.5 rounded-full shrink-0 ${
                       effectiveSubgroup === subNum ? "bg-sys-accent" : "bg-sys-text-muted/60"
                     }`}
                     aria-hidden="true"
                   />
                   <span>{subNum} підгр.</span>
                 </button>
-                <PersonIcon size={13} />
+                <span className="hidden sm:inline-flex"><PersonIcon size={13} /></span>
                 {onQuickJump ? (
                   <button
                     type="button"
@@ -309,7 +309,7 @@ export function SubgroupTeacherBlock({
               ) : !hasGroupAccess && !ownRoom && (lesson.has_protected_link || lesson.is_online) ? (
                 <LockedMeetingBadge size="compact" onClick={onLockedClick} />
               ) : (
-                <span className="shrink-0 rounded-md border border-sys-border bg-sys-bg px-2 py-1 text-xs font-semibold leading-none text-sys-text-secondary whitespace-nowrap">
+                <span className="text-xs font-semibold leading-snug text-sys-text-secondary [overflow-wrap:anywhere]">
                   {formattedOwnRoom}
                 </span>
               )}
@@ -338,7 +338,6 @@ export function SubgroupTeacherBlock({
   if (variant === "mobile-day") {
     return (
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-sys-text-secondary">
-        <PersonIcon size={13} />
         {isTeacherView && (
           <span className="text-sys-text-muted">
             {secondaryItems.length > 1 ? "Групи: " : "Група: "}
@@ -354,7 +353,7 @@ export function SubgroupTeacherBlock({
                   e.stopPropagation();
                   onQuickJump(item.target);
                 }}
-                className="py-0.5 font-medium text-sys-text-secondary hover:text-sys-accent active:text-sys-accent active:scale-95 transition-colors duration-fast ease-smooth focus:outline-none underline-offset-2 hover:underline"
+                className="text-left py-0.5 [overflow-wrap:anywhere] font-medium text-sys-text-secondary hover:text-sys-accent active:text-sys-accent active:scale-95 transition-colors duration-fast ease-smooth focus:outline-none underline-offset-2 hover:underline"
                 title={item.displayName}
               >
                 {item.displayName}

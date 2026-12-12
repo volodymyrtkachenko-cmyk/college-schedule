@@ -24,7 +24,7 @@ export function DesktopWeekHeaderBar({
   activeWeekPeriodMeta,
 }: DesktopWeekHeaderBarProps) {
   return (
-    <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-sys-card p-3 sm:px-4 sm:py-3 border border-sys-border shadow-xs">
+    <div className="mb-3 flex items-center justify-between gap-3">
       <div className="text-[13px] sm:text-sm font-medium text-sys-text-primary flex flex-wrap items-center gap-2">
         {currentWeekNumber ? (
           <>

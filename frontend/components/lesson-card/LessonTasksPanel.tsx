@@ -36,14 +36,6 @@ function ClipboardIcon({ className = "shrink-0 text-sys-text-muted" }: { classNa
   );
 }
 
-function getDeadlineAccentShadow(highlightTask: ClassroomTaskItem | null, isLinked: boolean): string | undefined {
-  if (!highlightTask) return undefined;
-  if (isLinked && highlightTask.deadline.badgeTone === "overdue") return "inset 3px 0 0 #ef4444";
-  if (highlightTask.deadline.badgeTone === "urgent") return "inset 3px 0 0 #f59e0b";
-  if (highlightTask.deadline.formattedDate) return "inset 3px 0 0 #8b5cf6";
-  return undefined;
-}
-
 function ActiveTasksList({
   lesson,
   groups,
@@ -477,12 +469,7 @@ export function DayTasksSection({
     const canMarkDone = isLinked && task.deadline.badgeTone === "overdue";
 
     return (
-      <div
-        className={`flex items-center justify-between gap-2 w-full rounded-xl bg-sys-bg/60 border border-sys-border text-xs text-sys-text-secondary hover:border-sys-border-elevated hover:bg-sys-bg transition-colors duration-fast ease-smooth shadow-xs overflow-hidden ${
-          isMobile ? "min-h-[44px] mt-1" : ""
-        }`}
-        style={{ boxShadow: getDeadlineAccentShadow(task, isLinked) }}
-      >
+      <div className="flex items-center gap-1 w-full text-xs text-sys-text-secondary">
         <button
           type="button"
           onClick={(e) => {
@@ -495,47 +482,19 @@ export function DayTasksSection({
               groupId: lesson.group_id ?? null,
             });
           }}
-          className="group flex flex-1 min-w-0 items-start justify-between px-3.5 py-2.5 text-left cursor-pointer"
+          aria-label={`Завдання · ${titleLabel}`}
+          title={titleLabel}
+          className="group flex flex-1 min-w-0 min-h-8 items-center gap-1.5 text-left hover:text-sys-accent"
         >
-          {isMobile ? (
-            <>
-              <div className="flex items-start gap-2 min-w-0 flex-1">
-                <ClipboardIcon className="shrink-0 mt-0.5 text-sys-text-muted group-hover:text-sys-accent transition-colors" />
-                <div className="flex flex-col min-w-0 flex-1 pr-1">
-                  <span className="font-semibold text-sys-text-primary group-hover:text-sys-accent transition-colors line-clamp-2 break-words leading-tight">
-                    {titleLabel}
-                  </span>
-                  {task.deadline.statusText ? (
-                    <div className="flex items-center gap-1.5 mt-1 text-xs font-medium">
-                      <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${getTaskDeadlineDotColor(task.deadline.badgeTone, isLinked)}`} />
-                      <span className={getTaskDeadlineTextColor(task.deadline.badgeTone, isLinked)}>
-                        {getTaskStatusText(task.deadline, isLinked)}
-                      </span>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex items-start gap-2 min-w-0 flex-1">
-                <ClipboardIcon className="shrink-0 mt-0.5 text-sys-text-muted group-hover:text-sys-accent transition-colors" />
-                <span className="font-semibold text-sys-text-primary group-hover:text-sys-accent transition-colors line-clamp-2 break-words leading-snug">
-                  {titleLabel}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0 ml-3 mt-0.5 whitespace-nowrap">
-                {task.deadline.statusText ? (
-                  <span className={`inline-flex items-center gap-1.5 font-medium ${getTaskDeadlineTextColor(task.deadline.badgeTone, isLinked)}`}>
-                    <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${getTaskDeadlineDotColor(task.deadline.badgeTone, isLinked)}`} />
-                    <span>{getTaskStatusText(task.deadline, isLinked)}</span>
-                  </span>
-                ) : null}
-              </div>
-            </>
+          <ClipboardIcon className="shrink-0 text-sys-accent" />
+          <span className="truncate font-medium">{titleLabel}</span>
+          {task.deadline.statusText && (
+            <span className={`truncate max-w-[48%] shrink-0 font-medium ${getTaskDeadlineTextColor(task.deadline.badgeTone, isLinked)}`}>
+              {getTaskStatusText(task.deadline, isLinked)}
+            </span>
           )}
         </button>
-        <div className="flex items-center gap-1 shrink-0 mr-2">
+        <div className="flex items-center gap-1 shrink-0">
           {canMarkDone && (
             <button
               type="button"
@@ -574,20 +533,13 @@ export function DayTasksSection({
   }
 
   return (
-    <div
-      className={`w-full rounded-xl bg-sys-bg/60 border border-sys-border transition-[opacity,border-color] duration-fast ease-smooth overflow-hidden shadow-xs ${
-        isMobile ? "mt-1" : ""
-      }`}
-      style={{ boxShadow: getDeadlineAccentShadow(highlightTask, isLinked) }}
-    >
+    <div className="w-full">
       <button
         type="button"
         aria-expanded={isHwOpen}
         aria-controls={tasksPanelId}
         onClick={onToggleHw}
-        className={`flex ${
-          isMobile ? "min-h-[44px]" : ""
-        } w-full items-center justify-between px-3.5 py-2.5 cursor-pointer select-none gap-2 text-left hover:bg-sys-card active:scale-[0.995] transition-colors duration-fast`}
+        className="flex items-center min-h-8 w-full justify-between gap-2 text-left rounded-lg hover:bg-sys-bg"
       >
         <div className="flex items-center gap-2 shrink-0">
           {isMobile && highlightTask?.deadline.badgeTone === "overdue" && isLinked ? (
@@ -603,7 +555,7 @@ export function DayTasksSection({
             {formatTaskCount(tasks.length)}
           </span>
         </div>
-        <div className="flex items-center gap-2 min-w-0 justify-end ml-auto">
+        <div className="flex items-center gap-1 min-w-0 justify-end ml-auto">
           {highlightTask?.deadline.statusText ? (
             <span className={`inline-flex items-center gap-1.5 font-medium text-xs min-w-0 ${getTaskDeadlineTextColor(highlightTask.deadline.badgeTone, isLinked)}`}>
               <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${getTaskDeadlineDotColor(highlightTask.deadline.badgeTone, isLinked)}`} />

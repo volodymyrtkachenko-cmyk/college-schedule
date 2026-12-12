@@ -22,11 +22,10 @@ import { ScheduleDay } from "./ScheduleDay";
 import { SplashScreen } from "./SplashScreen";
 import { useToast } from "./ToastProvider";
 import { WelcomeScreen } from "./WelcomeScreen";
-import { WeekTypeBadge } from "./WeekTypeBadge";
 import { getCalendarWeekdayMon0 } from "../lib/calendarDate";
 import { lessonKey } from "../lib/schedule/dayHelpers";
 import { StudyHub } from "./schedule/StudyHub";
-import { DayTimeline } from "./schedule/DayTimeline";
+import { LessonJump } from "./schedule/DayTimeline";
 import { ScheduleActions, type ScheduleTool } from "./schedule/ScheduleActions";
 import { DesktopFocusDaySwitcher } from "./schedule/DesktopFocusDaySwitcher";
 import { DesktopScheduleSidebar } from "./schedule/DesktopScheduleSidebar";
@@ -396,6 +395,8 @@ export function SchedulePageClient({
   } as const;
   const hubTarget = mode === "student" ? groupId : teacherId;
   const estimated = effectiveWeek.some(day => Boolean(day.estimatedFrom));
+  const dayView = sel.view === "today";
+  const toolsEnabled = !estimated && !effectiveError;
   const hub = !isPreviewContext && hubTarget ? (
     <StudyHub
       key={mode + hubTarget}
@@ -408,7 +409,10 @@ export function SchedulePageClient({
       teachers={teachers}
       tasks={mode === "student" && isLinked && hasGroupTaskAccess ? allTasks : []}
       ready={initialClassroomReady}
-      approximate={estimated || Boolean(effectiveError)}
+      approximate={!toolsEnabled}
+      onGuide={() => setGuideHubOpen(true)}
+      onJump={dayView && toolsEnabled ? setJumpTarget : undefined}
+      onShare={toolsEnabled ? () => setTool({ type: "share", date: dayView ? effectiveDay.date : undefined }) : undefined}
     />
   ) : null;
 
@@ -420,22 +424,10 @@ export function SchedulePageClient({
     return () => navigator.serviceWorker?.removeEventListener("message", refresh);
   }, []);
 
-  const timeline = !isPreviewContext && effectiveDay && (
-    <>
-    {!estimated && (
-    <DayTimeline
-      day={effectiveDay}
-      audience={audience}
-      jumpTarget={jumpTarget}
-      onJumpComplete={clearJump}
-    />)}
-    {hub}
-    </>
-  );
-  const dayActions = !isPreviewContext && !estimated && (
-    <ScheduleActions date={effectiveDay.date} onOpen={setTool} />
-  );
-  const weekActions = !isPreviewContext && !estimated && <ScheduleActions onOpen={setTool} />;
+  const focusRequest = jumpTarget && <LessonJump target={jumpTarget} onComplete={clearJump} />;
+  const actions = !isPreviewContext && (toolsEnabled ? (
+    <ScheduleActions date={dayView ? effectiveDay.date : undefined} onOpen={setTool}>{hub}</ScheduleActions>
+  ) : hub);
   const shareDate = tool?.type === "share" ? tool.date : undefined;
 
   const backgroundShellRef = useRef<HTMLDivElement>(null);
@@ -562,7 +554,7 @@ export function SchedulePageClient({
           {showMobile && (
             <div className="lg:hidden pb-bottom-nav-safe min-w-0 overflow-x-clip">
               {!isPreviewContext && (
-                <div className="px-3 pt-2">
+                <div className="px-3 empty:hidden pt-2">
                   <ClassroomRelinkBanner />
                 </div>
               )}
@@ -635,7 +627,7 @@ export function SchedulePageClient({
                       />
                     </div>
                   )}
-                  <div className="px-3 py-3">
+                  <div className="px-3 pb-3 pt-1">
                   {effectiveLoading ? (
                     <ScheduleLoadingSkeleton rows={3} />
                   ) : effectiveError ? (
@@ -663,8 +655,8 @@ export function SchedulePageClient({
                       shouldReduceMotion={shouldReduceMotion}
                       isWeekend={!isPreviewContext && sel.isAutoSelectedWeekendDay}
                       isShowingTomorrow={sel.isEveningAfterLessons && isCurrentWeek}
-                      actions={dayActions}
-                      timeline={timeline}
+                      actions={actions}
+                      focusRequest={focusRequest}
                       currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
                       currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                       canPrevDay={sel.canNavigatePrevDay}
@@ -676,9 +668,8 @@ export function SchedulePageClient({
                     <>
                       <div className="mb-3 flex items-center justify-between gap-2">
                         <h2 className="font-bold">{sel.weekRange}</h2>
-                        {weekActions}
+                        {actions}
                       </div>
-                      {hub}
                       <ScheduleWeekGrid
                         week={effectiveWeek}
                         todayDate={sel.todayActualIso}
@@ -741,7 +732,7 @@ export function SchedulePageClient({
               ) : (() => {
                 const weekHeaderNode = (
                   <DesktopWeekHeaderBar
-                    actions={weekActions}
+                    actions={actions}
                     weekRange={sel.weekRange}
                     currentWeekNumber={sel.currentWeekNumber}
                     weekType={sel.weekType}
@@ -757,6 +748,7 @@ export function SchedulePageClient({
                         className={`w-full ${mode === "teacher" ? "max-w-[880px]" : "max-w-[760px]"} min-w-0`}
                       >
                         <DesktopFocusDaySwitcher
+                          actions={actions}
                           visible={sel.isFocusEffective}
                           shouldReduceMotion={shouldReduceMotion}
                           mode={mode}
@@ -773,21 +765,9 @@ export function SchedulePageClient({
                         />
 
                         {!isPreviewContext && sel.isAutoSelectedWeekendDay && (
-                          <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-sys-border bg-sys-card px-5 py-4 text-[15px] shadow-sm">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-amber-500 dark:text-amber-300">
-                                <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                                <polyline points="9 22 9 12 15 12 15 22" />
-                              </svg>
-                              <div className="flex flex-col min-w-0">
-                                <span className="font-semibold text-sys-text-primary text-base">Сьогодні вихідний</span>
-                                <span className="text-sys-text-secondary text-xs sm:text-[13px]">Показано найближчий навчальний день</span>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-3 shrink-0">
-                              <WeekTypeBadge weekType={effectiveDay?.week_type ?? sel.weekType ?? today?.week_type ?? "both"} />
-                            </div>
-                          </div>
+                          <p className="mb-1 text-sm text-sys-text-secondary">
+                            Сьогодні вихідний · показано найближчий навчальний день
+                          </p>
                         )}
 
                         <div className="relative w-full">
@@ -802,9 +782,9 @@ export function SchedulePageClient({
                             onQuickJump={sel.handleQuickJump}
                             onOpenSubjectHub={handleOpenSubjectHub}
                             hideHeaderOnMobile={false}
-                            actions={dayActions}
+                            actions={!sel.isFocusEffective && actions}
                             hideDayTitle={sel.isFocusEffective}
-                            timeline={timeline}
+                            focusRequest={focusRequest}
                             currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
                             currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                             shouldReduceMotion={shouldReduceMotion}
@@ -859,7 +839,6 @@ export function SchedulePageClient({
                       ) : (
                         weekHeaderNode
                       )}
-                      {hub}
                       <ScheduleWeekGrid
                         week={effectiveWeek}
                         todayDate={sel.todayActualIso}

@@ -61,7 +61,7 @@ export function MobileChrome({
             href="https://kre.dp.ua/"
             target="_blank"
             rel="noopener noreferrer"
-            className={`${mode === "teacher" ? "hidden sm:flex" : "hidden min-[400px]:flex"} items-center shrink-0 hover:opacity-85 transition-opacity`}
+            className="hidden sm:flex items-center shrink-0 hover:opacity-85 transition-opacity"
             title="Дніпровський фаховий коледж радіоелектроніки"
           >
             <span className="rounded bg-sys-accent/15 px-1.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-sys-accent border border-sys-accent/20">
@@ -72,7 +72,7 @@ export function MobileChrome({
             type="button"
             onClick={onOpenContextModal}
             aria-label="Обрати групу або викладача"
-            className={`flex min-h-[44px] h-11 sm:h-10 items-center gap-1 rounded-xl border border-sys-border bg-sys-bg/90 px-2 text-xs font-semibold text-sys-text-primary hover:border-sys-accent/60 active:scale-95 transition-colors duration-fast ease-smooth truncate shrink-0 ${
+            className={`flex min-h-[44px] h-11 sm:h-10 items-center gap-1 rounded-xl hover:bg-sys-bg px-1 text-[13px] font-bold text-sys-text-primary hover:border-sys-accent/60 active:scale-95 transition-colors duration-fast ease-smooth truncate shrink-0 ${
               mode === "teacher" && !isTeacherUnlocked
                 ? "max-w-[96px] min-[390px]:max-w-[116px] sm:max-w-[175px]"
                 : "max-w-[98px] min-[390px]:max-w-[120px] sm:max-w-[200px]"
@@ -87,7 +87,7 @@ export function MobileChrome({
             <button
               type="button"
               onClick={onOpenTeacherPinModal}
-              className="flex min-h-[44px] min-w-[44px] h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-sys-border bg-sys-bg/90 text-sys-text-secondary hover:text-sys-accent transition-colors duration-fast ease-smooth active:scale-95 shrink-0"
+              className="flex min-h-[44px] min-w-[44px] h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-xl hover:bg-sys-bg text-sys-text-secondary hover:text-sys-accent transition-colors duration-fast ease-smooth active:scale-95 shrink-0"
               title="Вхід для викладача (PIN)"
               aria-label="Вхід для викладача (PIN)"
             >
@@ -116,7 +116,7 @@ export function MobileChrome({
                 disabled={!canNavigatePrevWeek}
                 onClick={() => onShiftWeekPreservingDay(-1)}
                 aria-label="Попередній тиждень"
-                className="relative after:absolute after:-inset-2 after:content-[''] flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-sys-text-secondary hover:text-sys-text-primary hover:bg-sys-bg active:scale-90 transition-colors duration-fast ease-smooth shrink-0 disabled:opacity-30 disabled:pointer-events-none"
+                className="relative after:absolute after:-inset-y-2 after:inset-x-0 after:content-[''] flex h-7 w-7 min-[400px]:w-8 sm:h-8 sm:w-10 items-center justify-center rounded-lg text-sys-text-secondary hover:text-sys-text-primary hover:bg-sys-bg active:scale-90 transition-colors duration-fast ease-smooth shrink-0 disabled:opacity-30 disabled:pointer-events-none"
               >
                 <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="m15 18-6-6 6-6" />
@@ -130,10 +130,10 @@ export function MobileChrome({
                 title="Відкрити календар для вибору дати"
                 className="flex items-center justify-center gap-1 px-1 sm:px-1.5 py-0.5 rounded-lg hover:bg-sys-bg text-center truncate min-w-0 max-w-[140px] sm:max-w-[185px] transition-colors active:scale-95 cursor-pointer"
               >
-                <span className="text-[11px] sm:text-[13px] font-bold text-sys-text-primary block truncate leading-tight whitespace-nowrap">
+                <span className="text-[11px] min-[400px]:text-xs sm:text-[13px] font-bold text-sys-text-primary block truncate leading-tight whitespace-nowrap">
                   {compactWeekRange}
                 </span>
-                <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-sys-accent opacity-90">
+                <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="hidden min-[400px]:inline shrink-0 text-sys-accent opacity-90">
                   <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
                   <line x1="16" y1="2" x2="16" y2="6" />
                   <line x1="8" y1="2" x2="8" y2="6" />
@@ -146,7 +146,7 @@ export function MobileChrome({
                 disabled={!canNavigateNextWeek}
                 onClick={() => onShiftWeekPreservingDay(1)}
                 aria-label="Наступний тиждень"
-                className="relative after:absolute after:-inset-2 after:content-[''] flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-sys-text-secondary hover:text-sys-text-primary hover:bg-sys-bg active:scale-90 transition-colors duration-fast ease-smooth shrink-0 disabled:opacity-30 disabled:pointer-events-none"
+                className="relative after:absolute after:-inset-y-2 after:inset-x-0 after:content-[''] flex h-7 w-7 min-[400px]:w-8 sm:h-8 sm:w-10 items-center justify-center rounded-lg text-sys-text-secondary hover:text-sys-text-primary hover:bg-sys-bg active:scale-90 transition-colors duration-fast ease-smooth shrink-0 disabled:opacity-30 disabled:pointer-events-none"
               >
                 <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="m9 18 6-6-6-6" />
@@ -196,14 +196,14 @@ export function MobileChrome({
           </div>
         )}
 
-        {/* Right: Theme + Guide 💡 */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* The guide is also available in the small-screen actions sheet. */}
+        <div className={`flex items-center gap-1 shrink-0 ${mode === "teacher" && !isTeacherUnlocked && mobileTab === "schedule" ? "max-[379px]:hidden" : ""}`}>
           {onToggleTheme && (
             <ThemeMorphButton
               resolvedTheme={resolvedTheme}
               onToggleTheme={onToggleTheme}
               iconSize={16}
-              className="flex min-h-[44px] min-w-[44px] h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-sys-border bg-sys-bg/90 text-sys-text-secondary hover:text-sys-text-primary hover:border-sys-accent/60 active:scale-95 transition-colors duration-fast ease-smooth cursor-pointer shrink-0"
+              className="flex min-h-[44px] min-w-[44px] h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-xl hover:bg-sys-bg text-sys-text-secondary hover:text-sys-text-primary hover:border-sys-accent/60 active:scale-95 transition-colors duration-fast ease-smooth cursor-pointer shrink-0"
             />
           )}
           <button
@@ -211,7 +211,7 @@ export function MobileChrome({
             onClick={onOpenGuideHub}
             aria-label="Гід та довідник можливостей"
             title="Гід та довідник"
-            className="flex min-h-[44px] min-w-[44px] h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-sys-border bg-sys-bg/90 text-sys-accent hover:border-sys-accent/60 active:scale-95 transition-colors duration-fast ease-smooth cursor-pointer shrink-0"
+            className={`${mobileTab === "schedule" ? "hidden sm:flex" : "flex"} size-11 items-center justify-center rounded-xl text-sys-text-secondary hover:bg-sys-bg active:scale-95 transition-colors shrink-0`}
           >
             <LightbulbIcon className="h-[18px] w-[18px]" />
           </button>

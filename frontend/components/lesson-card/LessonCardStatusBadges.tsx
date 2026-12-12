@@ -104,10 +104,12 @@ export function LessonStatusBadge({
   lesson,
   eventBadge,
   compact = false,
+  subtle = false,
 }: {
   lesson: Lesson;
   eventBadge: ReturnType<typeof getEventBadge>;
   compact?: boolean;
+  subtle?: boolean;
 }) {
   const baseCls = compact
     ? "inline-flex max-w-full [white-space:normal] [overflow-wrap:anywhere] items-center gap-1 rounded px-1.5 py-0.5 text-xs font-bold"
@@ -138,6 +140,9 @@ export function LessonStatusBadge({
         <span>{eventBadge.label}</span>
       </span>
     );
+  }
+  if (lesson.is_replacement && subtle) {
+    return <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">Заміна</span>;
   }
   if (lesson.is_replacement) {
     return (

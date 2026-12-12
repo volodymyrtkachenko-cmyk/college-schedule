@@ -1,12 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Lesson, ScheduleResponse } from "../../lib/api";
+import type { ScheduleResponse } from "../../lib/api";
 import { formatPlural } from "../../lib/format";
 import { getSharedKyivNowSnapshot, subscribeKyivNow, getKyivNow } from "../../lib/lesson-card/kyivClock";
 import { dayProgress, getDaySlots, isChange, lessonKey } from "../../lib/schedule/dayHelpers";
-import { lessonSummary, type Audience } from "../../lib/schedule/planner";
-import { CheckIcon, ChevronRightIcon, CoffeeIcon } from "../ui/Icons";
 
 function clock(minutes: number) {
   return [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, "0")).join(":");
@@ -17,15 +15,27 @@ function duration(minutes: number) {
   return [hours && hours + " год", minutes % 60 && minutes % 60 + " хв"].filter(Boolean).join(" ");
 }
 
-interface DayTimelineProps {
-  day: ScheduleResponse;
-  audience: Audience;
-  jumpTarget: string | null;
-  onJumpComplete: () => void;
+// Scope the lookup to the active day, even when the previous day is animating out.
+export function LessonJump({ target, onComplete }: { target: string; onComplete: () => void }) {
+  const marker = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const card = marker.current?.parentElement?.querySelector<HTMLElement>(`[data-lesson-key="${target}"]`);
+      if (card) {
+        card.focus({ preventScroll: true });
+        card.scrollIntoView({
+          block: "nearest",
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+        });
+      }
+      onComplete();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target, onComplete]);
+  return <span hidden ref={marker} />;
 }
 
-export function DayTimeline({ day, audience, jumpTarget, onJumpComplete }: DayTimelineProps) {
-  const root = useRef<HTMLDivElement>(null);
+export function DayTimeline({ day, onJump }: { day: ScheduleResponse; onJump: (key: string) => void }) {
   const [now, setNow] = useState(getSharedKyivNowSnapshot);
   useEffect(() => {
     setNow(getKyivNow());
@@ -37,31 +47,7 @@ export function DayTimeline({ day, audience, jumpTarget, onJumpComplete }: DayTi
   const live = progress?.status === "live";
   const finished = progress?.status === "finished";
   const index = progress?.index ?? 0;
-  const current = slots[index];
-  const next = live ? slots[index + 1] : null;
-  const summary = current && lessonSummary(current.lessons[0], audience);
-
-  function jump(key: string) {
-    const card = root.current?.parentElement?.querySelector<HTMLElement>(`[data-lesson-key="${key}"]`);
-    if (!card) return;
-    card.focus({ preventScroll: true });
-    card.scrollIntoView({
-      block: "center",
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-    });
-  }
-
-  useEffect(() => {
-    if (!jumpTarget) return;
-    const frame = requestAnimationFrame(() => {
-      jump(jumpTarget);
-      onJumpComplete();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [jumpTarget, onJumpComplete]);
-
-  const jumpTo = (lesson: Lesson) => jump(lessonKey(day.date, lesson));
-  if (!slots.length) return <div ref={root} hidden />;
+  if (!slots.length) return null;
 
   let status = "Початок о " + clock(slots[0].start);
   if (progress) {
@@ -76,34 +62,11 @@ export function DayTimeline({ day, audience, jumpTarget, onJumpComplete }: DayTi
   const end = clock(slots[slots.length - 1].end);
 
   return (
-    <div ref={root} className="day-overview mb-3 rounded-2xl px-4 pt-4 pb-2 sm:px-6 sm:pt-5 sm:pb-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
-        <span className="inline-flex items-center gap-2">
-          {progress?.status === "break" ? <CoffeeIcon /> : finished ? <CheckIcon /> :
-            <span aria-hidden className={`size-2 rounded-full ${live ? "bg-[#65f3c4]" : "bg-white/80"}`} />}
-          {status}
-        </span>
+    <div className="mb-2 rounded-xl bg-sys-bg p-3 pb-1">
+      <div className="flex flex-wrap justify-between gap-1 text-xs text-sys-text-secondary">
+        <span className="font-semibold">{status}</span>
         <span>{formatPlural(slots.length, "пара", "пари", "пар")}{!past && ` · до ${end}`}</span>
       </div>
-      {current && !past && (
-        <button type="button" className="flex w-full min-h-11 items-center justify-between gap-3 text-left pt-2 pb-1 sm:py-3"
-          onClick={() => jumpTo(current.lessons[0])}>
-          <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="min-w-0 break-words text-[19px] sm:text-[26px] font-bold tracking-tight leading-tight">
-                {summary.title}{current.lessons.length > 1 && ` +${current.lessons.length - 1}`}
-              </span>
-              {summary.place && <span className="text-xs sm:text-sm rounded-md px-2 py-1 font-semibold bg-white/15">{summary.place}</span>}
-            </span>
-            {next && <span className="block truncate text-xs sm:text-sm mt-1.5">
-              Далі о {clock(next.start)} · {next.lessons[0].subject_name}{next.lessons.some(isChange) && " · зміна"}
-            </span>}
-          </span>
-          <span className="grid place-items-center size-8 shrink-0 rounded-full border border-white/30 bg-white/10">
-            <ChevronRightIcon className="size-5" />
-          </span>
-        </button>
-      )}
       <div role="group" aria-label="Перейти до пари" className="mt-1 flex flex-wrap gap-x-2">
         {slots.map(({ start, end, lessons }, i) => {
           const lesson = lessons[0];
@@ -112,15 +75,14 @@ export function DayTimeline({ day, audience, jumpTarget, onJumpComplete }: DayTi
           const changed = lessons.some(isChange);
           const label = lessons.map(l => l.subject_name).join(", ");
           return (
-            <button key={start} type="button" title={label} onClick={() => jumpTo(lesson)}
+            <button key={start} type="button" title={label} onClick={() => onJump(lessonKey(day.date, lesson))}
               aria-label={`Пара ${lesson.lesson_number}, ${clock(start)}, ${label}${changed ? ", зміна" : ""}`}
               aria-current={active && live ? "time" : undefined}
-              className={`group min-h-11 min-w-[46px] flex-1 rounded-lg text-xs tabular-nums transition-colors hover:bg-white/10 ${active ? "font-bold" : "font-medium"}`}>
-              <span className={`block h-1.5 rounded-full mb-1.5 group-hover:bg-white ${active ? "bg-white" : done ? "bg-white/55" : "bg-white/25"}`} />
+              className={`group min-h-11 min-w-[46px] flex-1 rounded-lg text-xs tabular-nums transition-colors hover:bg-sys-accent/10 ${active ? "font-bold" : "font-medium"}`}>
+              <span className={`block h-1.5 rounded-full mb-1.5 group-hover:bg-sys-accent ${active ? "bg-sys-accent" : done ? "bg-sys-text-secondary/60" : "bg-sys-border"}`} />
               <span className="flex items-center justify-center gap-1">
-                {done && <CheckIcon className="hidden sm:block size-3.5" />}
                 {clock(start)}
-                {changed && <span className="size-1.5 rounded-full bg-[#ffbe5b]" />}
+                {changed && <span className="size-1.5 rounded-full bg-sys-warning" />}
               </span>
             </button>
           );

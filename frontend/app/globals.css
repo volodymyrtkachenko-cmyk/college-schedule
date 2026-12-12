@@ -2299,7 +2299,7 @@ html[data-surface="glass"] #desktop-sections-menu {
 
   .desktop-focus-switcher[data-visible="true"] {
     grid-template-rows: 1fr;
-    margin-bottom: 20px;
+    margin-bottom: 12px;
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
@@ -2512,45 +2512,6 @@ html[data-density="relaxed"] {
 
 .lesson-card-day[data-live="true"] {
   padding-bottom: calc(var(--lesson-day-pad-y) + var(--lesson-live-extra-b));
-}
-
-@keyframes live-eq-oscillate {
-  0%,
-  100% {
-    transform: scaleY(0.38);
-  }
-  50% {
-    transform: scaleY(1);
-  }
-}
-
-.live-signal-wave {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 11px;
-}
-
-.live-signal-bar {
-  width: 2px;
-  height: 100%;
-  border-radius: 9999px;
-  background-color: currentColor;
-  transform-origin: center;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-motion="off"]) .live-signal-bar:nth-child(1) {
-    animation: live-eq-oscillate 1.05s ease-in-out infinite;
-  }
-
-  html:not([data-motion="off"]) .live-signal-bar:nth-child(2) {
-    animation: live-eq-oscillate 1.05s ease-in-out 0.22s infinite;
-  }
-
-  html:not([data-motion="off"]) .live-signal-bar:nth-child(3) {
-    animation: live-eq-oscillate 1.05s ease-in-out 0.44s infinite;
-  }
 }
 
 @media (min-width: 640px) {
@@ -3179,41 +3140,66 @@ html.light .app-prism-beams {
   }
 }
 
-/* Public day view */
-.day-overview {
-  color: white;
-  background: linear-gradient(115deg, #132344, #214796);
-  background: linear-gradient(115deg, color-mix(in srgb, #101e39 85%, rgb(var(--sys-accent))),
-    color-mix(in srgb, #111f40 57%, rgb(var(--sys-accent))));
-  box-shadow: 0 6px 16px -9px rgb(13 31 70 / .38);
-}
-.day-overview button:focus-visible {
-  outline: 2px solid white;
-  outline-offset: 2px;
+/* The day is a single timetable. Keep its rows and focus rings visible during swipes. */
+.schedule-home .schedule-day-stack:has(.lesson-card-day) {
+  gap: 0;
+  border: 1px solid rgb(var(--sys-text-secondary) / .16);
+  border-radius: 1rem;
+  background: rgb(var(--sys-card));
 }
 .schedule-home .lesson-card-day {
-  border-color: rgb(var(--sys-text-secondary) / .16);
-  box-shadow: 0 3px 10px -7px rgb(16 31 64 / .2);
+  min-height: auto;
+  border: 0;
+  border-radius: 0;
+  padding: calc(var(--lesson-day-pad-y) * .85) var(--lesson-day-pad-x);
+  box-shadow: none;
+  scroll-margin-block: 9rem 6rem;
 }
-.schedule-home .lesson-card-day[data-changed] {
-  background-color: rgb(var(--sys-card));
-  box-shadow: inset 4px 0 rgb(var(--sys-warning));
+.schedule-home .schedule-day-stack > :first-child .lesson-card-day {
+  border-start-start-radius: calc(1rem - 1px);
+  border-start-end-radius: calc(1rem - 1px);
+}
+.schedule-home .schedule-day-stack > :last-child .lesson-card-day {
+  border-end-start-radius: calc(1rem - 1px);
+  border-end-end-radius: calc(1rem - 1px);
+}
+.schedule-home .schedule-day-stack > * + * .lesson-card-day {
+  border-top: 1px solid rgb(var(--sys-text-secondary) / .14);
 }
 .schedule-home .lesson-card-day[data-live] {
-  background-color: rgb(var(--sys-card));
-  border-color: rgb(var(--sys-accent) / .55);
-  box-shadow: 0 5px 18px -10px rgb(var(--sys-accent) / .45);
+  background-color: rgb(var(--sys-accent) / .055);
+  box-shadow: inset 3px 0 rgb(var(--sys-accent));
+}
+.schedule-home .lesson-card-day[data-lesson-key]:focus {
+  outline-offset: -2px;
 }
 .schedule-home .desktop-sidebar-card {
   border-color: rgb(var(--sys-text-secondary) / .16);
+  box-shadow: none;
 }
 .schedule-home .desktop-day-selector button[aria-pressed="true"],
 .schedule-home [role="tablist"] [aria-controls="day-pager-content"][aria-selected="true"] {
   background-color: rgb(var(--sys-accent) / .08);
   color: rgb(var(--sys-accent));
 }
-@media (max-width: 639px) {
+@media (min-width: 640px) {
   .schedule-home .lesson-card-day {
-    padding-block: calc(var(--lesson-day-pad-y) * .75);
+    padding: var(--lesson-day-pad-y-lg) var(--lesson-day-pad-x-lg);
   }
+}
+
+@media (max-height: 640px) and (max-width: 639px) {
+  .schedule-home .lesson-card-day {
+    padding-block: calc(var(--lesson-day-pad-y) * .55);
+  }
+}
+
+.desktop-focus-switcher .desktop-day-selector button {
+  min-height: 56px;
+  flex-direction: row;
+  gap: .5rem;
+  padding-bottom: 0;
+}
+.desktop-focus-switcher .desktop-day-selector button > span {
+  margin-top: 0;
 }

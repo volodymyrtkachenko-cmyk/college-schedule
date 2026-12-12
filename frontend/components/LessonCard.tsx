@@ -123,9 +123,7 @@ export const LessonCard = memo(function LessonCard({
   currentTeacherName = null,
   onOpenSubjectHub,
 }: LessonCardProps) {
-  const { isMounted, isMobile } = useViewportTier();
-  const showSmPlus = !isMounted || !isMobile;
-  const showMobile = !isMounted || isMobile;
+  const { isMobile } = useViewportTier();
   const isSelectedForMove = movingLesson?.id === lesson.id;
   const isDay = mode !== "week";
   const isEvent = Boolean(lesson.event_type || lesson.event_id);
@@ -367,7 +365,6 @@ export const LessonCard = memo(function LessonCard({
     [lesson.note, lesson.room, lesson.teacher_name, lesson.subject_name, lesson.teacher_room, lesson.second_teacher_room]
   );
   const visibleNoteText = useMemo(() => getVisibleUserNote(lesson.note), [lesson.note]);
-  const hasMeeting = meetings.length > 0;
 
   const rawRooms = useMemo(() => {
     if (!lesson.room) return [];
@@ -442,7 +439,6 @@ export const LessonCard = memo(function LessonCard({
   const primaryMeeting = isTeacherSubgroupShown
     ? teacherSpecificMeeting
     : (isDualTeachers ? (isSingleSubgroupShown ? singleSubgroupMeeting : row3Meetings[0]) : meetings[0]) ?? null;
-  const hasMobileMeeting = Boolean(primaryMeeting);
 
   const displayRooms = useMemo(() => {
     if (isTeacherSubgroupShown) {
@@ -470,9 +466,8 @@ export const LessonCard = memo(function LessonCard({
   ]);
 
   const roomsLabel = useMemo(() => formatRoomsList(displayRooms), [displayRooms]);
-  const effectiveHasMobileMeeting = hasMobileMeeting || (!hasGroupAccess && Boolean(lesson.has_protected_link || (lesson.is_online && displayRooms.length === 0)));
-  const effectiveHasMeeting = hasMeeting || (!hasGroupAccess && Boolean(lesson.has_protected_link || lesson.is_online));
-  const hasBothRoomAndMeet = displayRooms.length > 0 && (isTeacherSubgroupShown ? Boolean(teacherSpecificMeeting) : isSingleSubgroupShown ? effectiveHasMobileMeeting : effectiveHasMeeting);
+  const showLocation = !isDualTeachers || isSingleSubgroupShown;
+  const showLockedLink = !hasGroupAccess && (lesson.has_protected_link || (lesson.is_online && !displayRooms.length));
 
   const weekGridMeetings = useMemo(() => {
     if (isTeacherSubgroupShown) return teacherSpecificMeeting ? [teacherSpecificMeeting] : [];
@@ -597,96 +592,84 @@ export const LessonCard = memo(function LessonCard({
         >
           <div
             className={`absolute bottom-0 inset-x-0 bg-sys-accent/15 ${
-              isDay ? "h-[3px]" : "h-[2.5px]"
+              isDay ? "h-[2px]" : "h-[2.5px]"
             }`}
           >
             <div
-              className="relative h-full overflow-hidden bg-sys-accent/90 shadow-[0_0_8px_rgb(var(--sys-accent)/0.45)] transition-[width] duration-300 ease-out"
+              className="relative h-full overflow-hidden bg-sys-accent transition-[width] duration-300 ease-out"
               style={{ width: `${progressPercent}%` }}
             />
           </div>
         </div>
       )}
 
-      {/* Desktop/Tablet 3-Zone Horizontal Layout (for Day mode on screens >= sm) */}
-      {isDay && showSmPlus && (
-        <div className="hidden sm:flex sm:items-stretch gap-4 w-full flex-1">
+      {isDay && (
+        <div className="flex items-start gap-3 sm:gap-5 w-full">
           {!hideTimeColumn && (
-            <div className="w-24 shrink-0 self-start flex flex-col items-start pr-3 border-r border-sys-border/70 text-left">
-              <span className={`ui-mono-slot text-xl font-bold leading-tight tabular-nums ${isLive ? "text-sys-accent" : "text-sys-text-primary"}`}>
-                {startT}
-              </span>
-              <span className="ui-mono-slot text-sm text-sys-text-secondary tabular-nums">
+            <div className="flex flex-col w-[3.7rem] sm:w-[5.5rem] shrink-0 border-r border-sys-border/70 tabular-nums">
+              <span className={`text-base sm:text-xl leading-snug font-bold ${isLive ? "text-sys-accent" : "text-sys-text-primary"}`}>{startT}</span>
+              <span className="text-[13px] sm:text-sm text-sys-text-secondary leading-5">
                 {endT || DEFAULT_LESSON_TIMES[lesson.lesson_number]?.split(/[-–—]/)[1] || ""}
               </span>
-              <span className="mt-1 text-xs font-semibold text-sys-text-secondary">{lesson.lesson_number} пара</span>
-              {isLive && (
-                <span className="ui-mono-slot mt-1.5 text-[11px] font-semibold text-sys-accent whitespace-nowrap">
-                  ще {remainingMin} хв
-                </span>
-              )}
+              <span className="mt-1 text-[11px] sm:text-xs text-sys-text-secondary">{lesson.lesson_number} пара</span>
             </div>
           )}
 
-          <div className="flex-1 min-w-0 flex flex-col justify-center gap-2.5 pl-1 sm:pl-2">
-            <div className="flex items-start justify-between gap-4 w-full">
-              <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
-                {renderSubjectTitle("font-bold leading-snug text-base sm:text-[18px] lg:text-[19px]")}
+          <div className="flex-1 min-w-0 self-center flex flex-col gap-1">
+            {canEdit && (
+              <div className="flex justify-end">
+                <LessonCardActions variant={isMobile ? "mobile-day" : "desktop-day"} {...sharedActionProps} />
+              </div>
+            )}
+            <div className="flex flex-col gap-x-4 gap-y-1 sm:flex-row sm:items-center">
+              <div className="min-w-0 sm:flex-1">
+                {renderSubjectTitle("text-base sm:text-[18px] leading-snug font-semibold [overflow-wrap:anywhere]")}
                 {lesson.event_title && lesson.event_title !== lesson.subject_name && (
-                  <span className="text-xs sm:text-sm font-semibold text-sys-text-secondary">
-                    {lesson.event_title}
+                  <span className="text-xs sm:text-sm text-sys-text-secondary [overflow-wrap:anywhere]">{lesson.event_title}</span>
+                )}
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm text-sys-text-secondary empty:hidden">
+                  <SubgroupTeacherBlock variant={isMobile ? "mobile-day" : "desktop-day"} {...sharedSubgroupProps} />
+                  {isMobile && showLocation && displayRooms.length > 0 && (
+                    <span className="font-semibold text-sys-text-primary [overflow-wrap:anywhere]">{roomsLabel}</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 sm:max-w-[42%] sm:justify-end empty:hidden">
+                {isLive && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-sys-accent font-semibold tabular-nums"
+                    title={`Триває пара · ${progressPercent}%`}>
+                    <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+                    Зараз · ще {remainingMin} хв
                   </span>
                 )}
-                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-sys-text-secondary mt-0.5">
-                  <SubgroupTeacherBlock variant="desktop-day" {...sharedSubgroupProps} />
-                </div>
-              </div>
-
-              <div className="shrink-0 sm:max-w-[42%] lg:max-w-[44%] flex flex-col items-end justify-start gap-2 pt-0.5">
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {isLive && (
-                    <span
-                      title={`Триває пара · ${progressPercent}%`}
-                      className="inline-flex h-8 px-2.5 items-center gap-1.5 rounded-lg border border-sys-accent/35 bg-sys-accent/10 text-sys-accent font-semibold text-xs whitespace-nowrap shadow-[0_0_12px_-3px_rgb(var(--sys-accent)/0.35)]"
-                    >
-                      <span aria-hidden="true" className="live-signal-wave">
-                        <span className="live-signal-bar" />
-                        <span className="live-signal-bar" />
-                        <span className="live-signal-bar" />
-                      </span>
-                      <span>Зараз</span>
-                    </span>
-                  )}
-                  {(!isDualTeachers || isSingleSubgroupShown) && displayRooms.length > 0 && (
-                    <div className="ui-mono-slot inline-flex h-8 px-3 items-center gap-1.5 rounded-lg border border-sys-border bg-sys-bg text-sys-text-secondary font-medium text-xs shadow-xs whitespace-nowrap">
-                      <span>{roomsLabel}</span>
-                    </div>
-                  )}
-                  {primaryMeeting ? (
-                    <MeetingActionBadge
-                      meeting={primaryMeeting}
-                      variant="desktop-day"
-                      hasGroupAccess={hasGroupAccess}
-                      isLiveOrSoon={isMeetingLiveOrSoon}
-                      onLockedClick={handleLockedMeetingClick}
-                      onLinkClick={handleMeetingLinkClick}
-                    />
-                  ) : (!isDualTeachers || isSingleSubgroupShown) && !hasGroupAccess && (lesson.has_protected_link || (lesson.is_online && displayRooms.length === 0)) ? (
-                    <LockedMeetingBadge platform={meetings[0]?.platform} size="normal" onClick={handleLockedMeetingClick} />
-                  ) : null}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-end gap-1.5">
-                  <TemplateWeekBadge isTemplateMode={isTemplateMode} weekType={lesson.week_type} />
-                  <LessonStatusBadge lesson={lesson} eventBadge={eventBadge} />
-                  {canEdit && <LessonCardActions variant="desktop-day" {...sharedActionProps} />}
-                </div>
+                {isUpcomingSoon && !canEdit && nowState && startMin !== null && (
+                  <span className="text-xs font-semibold text-sys-accent tabular-nums">
+                    Початок через {startMin - nowState.minutes} хв
+                  </span>
+                )}
+                <TemplateWeekBadge isTemplateMode={isTemplateMode} weekType={lesson.week_type} />
+                <LessonStatusBadge lesson={lesson} eventBadge={eventBadge} compact subtle={!canEdit} />
+                {!isMobile && showLocation && displayRooms.length > 0 && (
+                  <span className="text-sm text-sys-text-secondary font-semibold [overflow-wrap:anywhere]">{roomsLabel}</span>
+                )}
+                {primaryMeeting && (showLocation || !isMobile) ? (
+                  <MeetingActionBadge
+                    meeting={primaryMeeting}
+                    variant={isMobile ? "mobile-row" : "desktop-day"}
+                    hasGroupAccess={hasGroupAccess}
+                    isLiveOrSoon={isMeetingLiveOrSoon}
+                    onLockedClick={handleLockedMeetingClick}
+                    onLinkClick={handleMeetingLinkClick}
+                  />
+                ) : showLocation && showLockedLink ? (
+                  <LockedMeetingBadge platform={meetings[0]?.platform} size="normal" onClick={handleLockedMeetingClick} />
+                ) : null}
               </div>
             </div>
-
-            {showHw && (
+            {showHw && tasks.length > 0 && (
               <DayTasksSection
-                variant="desktop"
+                variant={isMobile ? "mobile" : "desktop"}
                 lesson={lesson}
                 tasks={tasks}
                 highlightTask={highlightTask}
@@ -700,156 +683,13 @@ export const LessonCard = memo(function LessonCard({
                 onToggleHw={toggleHw}
               />
             )}
-
             {visibleNoteText && (
-              <p title={visibleNoteText} className="flex items-start gap-1.5 text-xs text-sys-text-secondary/60 italic min-w-0">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 mt-0.5 text-sys-text-muted">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                </svg>
-                <span className="break-words [overflow-wrap:anywhere] leading-snug">{visibleNoteText}</span>
-              </p>
+              <p className="text-xs text-sys-text-secondary italic [overflow-wrap:anywhere]">{visibleNoteText}</p>
             )}
           </div>
         </div>
       )}
 
-      {/* Mobile Day Mode (< sm) */}
-      {isDay && showMobile && (
-        <div className="flex sm:hidden flex-col gap-2 w-full">
-          {(!hideTimeColumn || canEdit || isLive || lesson.is_cancelled || eventBadge || lesson.is_replacement || (isTemplateMode && lesson.week_type !== "both") || (!hasBothRoomAndMeet && (!isDualTeachers || isSingleSubgroupShown) && (displayRooms.length > 0 || effectiveHasMobileMeeting))) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 w-full min-h-[34px]">
-              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                {!hideTimeColumn && (
-                  <div className="ui-mono-slot flex items-center gap-2 whitespace-nowrap">
-                    <span className={`text-base font-black leading-none transition-colors ${isLive ? "text-sys-accent" : "text-sys-text-primary"}`}>
-                      {lesson.lesson_number}
-                    </span>
-                    <span className="text-sys-text-muted font-bold text-xs">·</span>
-                    <span className="text-xs font-semibold text-sys-text-secondary tracking-tight whitespace-nowrap">
-                      {startT}–{endT || DEFAULT_LESSON_TIMES[lesson.lesson_number]?.split(/[-–—]/)[1] || ""}
-                    </span>
-                  </div>
-                )}
-                <TemplateWeekBadge isTemplateMode={isTemplateMode} weekType={lesson.week_type} />
-                <LessonStatusBadge lesson={lesson} eventBadge={eventBadge} compact />
-                {canEdit && (!isDualTeachers || isSingleSubgroupShown) && displayRooms.length > 0 && (
-                  <span className="ui-mono-slot inline-flex h-6 px-2 items-center rounded-md border border-sys-border bg-sys-bg text-sys-text-secondary font-medium text-xs whitespace-nowrap">
-                    {roomsLabel}
-                  </span>
-                )}
-              </div>
-
-              {canEdit ? (
-                <LessonCardActions variant="mobile-day" {...sharedActionProps} />
-              ) : isLive ? (
-                <div
-                  title={`Триває пара · ${progressPercent}%`}
-                  className="ui-mono-slot shrink-0 flex items-center gap-1.5 rounded-full border border-sys-accent/35 bg-sys-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-sys-accent whitespace-nowrap ml-auto shadow-[0_0_12px_-3px_rgb(var(--sys-accent)/0.35)]"
-                >
-                  <span aria-hidden="true" className="live-signal-wave">
-                    <span className="live-signal-bar" />
-                    <span className="live-signal-bar" />
-                    <span className="live-signal-bar" />
-                  </span>
-                  <span>Зараз · {remainingMin} хв</span>
-                </div>
-              ) : !hasBothRoomAndMeet && (!isDualTeachers || isSingleSubgroupShown) ? (
-                <div className="shrink-0 flex items-center gap-2 ml-auto">
-                  {displayRooms.length > 0 && (
-                    <div
-                      title={roomsLabel}
-                      className="ui-mono-slot inline-flex h-8 px-2.5 items-center gap-1 rounded-lg border border-sys-border bg-sys-bg text-sys-text-secondary font-medium text-xs shadow-xs max-w-[160px] truncate whitespace-nowrap"
-                    >
-                      <span className="truncate">{roomsLabel}</span>
-                    </div>
-                  )}
-                  {primaryMeeting ? (
-                    <MeetingActionBadge
-                      meeting={primaryMeeting}
-                      variant="mobile-header"
-                      hasGroupAccess={hasGroupAccess}
-                      isLiveOrSoon={isMeetingLiveOrSoon}
-                      onLockedClick={handleLockedMeetingClick}
-                      onLinkClick={handleMeetingLinkClick}
-                    />
-                  ) : !hasGroupAccess && (lesson.has_protected_link || (lesson.is_online && displayRooms.length === 0)) ? (
-                    <LockedMeetingBadge platform={meetings[0]?.platform} size="normal" onClick={handleLockedMeetingClick} />
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          )}
-
-          <div>
-            {renderSubjectTitle("font-semibold leading-snug text-base")}
-            {lesson.event_title && lesson.event_title !== lesson.subject_name && (
-              <span className="text-xs font-medium text-sys-text-secondary mt-0.5 block">
-                {lesson.event_title}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-sys-text-secondary">
-            <SubgroupTeacherBlock variant="mobile-day" {...sharedSubgroupProps} />
-          </div>
-
-          {(!isDualTeachers || isSingleSubgroupShown) &&
-            ((isLive && (displayRooms.length > 0 || hasMobileMeeting || (!hasGroupAccess && (lesson.is_online || lesson.has_protected_link)))) ||
-              hasBothRoomAndMeet ||
-              (canEdit && (hasMobileMeeting || (!hasGroupAccess && lesson.has_protected_link)))) && (
-              <div className="flex flex-wrap items-center gap-2 w-full mt-0.5">
-                {!canEdit && displayRooms.length > 0 && (
-                  <div
-                    title={roomsLabel}
-                    className="ui-mono-slot inline-flex min-h-[38px] px-3 items-center rounded-xl border border-sys-border bg-sys-bg text-sys-text-secondary font-medium text-xs shadow-xs max-w-[55%] truncate"
-                  >
-                    <span className="truncate">{roomsLabel}</span>
-                  </div>
-                )}
-                {primaryMeeting ? (
-                  <MeetingActionBadge
-                    meeting={primaryMeeting}
-                    variant="mobile-row"
-                    hasGroupAccess={hasGroupAccess}
-                    isLiveOrSoon={isMeetingLiveOrSoon}
-                    onLockedClick={handleLockedMeetingClick}
-                    onLinkClick={handleMeetingLinkClick}
-                  />
-                ) : !hasGroupAccess && (lesson.has_protected_link || (lesson.is_online && displayRooms.length === 0)) ? (
-                  <LockedMeetingBadge platform={meetings[0]?.platform} size="normal" onClick={handleLockedMeetingClick} />
-                ) : null}
-              </div>
-            )}
-
-          {showHw && (
-            <DayTasksSection
-              variant="mobile"
-              lesson={lesson}
-              tasks={tasks}
-              highlightTask={highlightTask}
-              groupedTasks={groupedTasks}
-              completedTasksCount={completedTasks.length}
-              groupedCompletedTasks={groupedCompletedTasks}
-              submissions={submissions}
-              isDualTeachers={isDualTeachers}
-              isLinked={isLinked}
-              isHwOpen={isHwOpen}
-              onToggleHw={toggleHw}
-            />
-          )}
-
-          {visibleNoteText && (
-            <p className="flex items-center gap-1.5 text-xs text-sys-text-secondary/80 italic mt-1">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-sys-text-muted">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-              <span>{visibleNoteText}</span>
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* Week Mode Layout */}
       {!isDay && (
         <div className="flex items-stretch gap-2.5 sm:gap-3 h-full">
           {!hideTimeColumn && (

@@ -79,21 +79,16 @@ export const MobileWeekDaysStrip = memo(function MobileWeekDaysStrip({
             tabIndex={isSelected ? 0 : -1}
             onClick={() => onSelectDay(day.offset)}
             onKeyDown={(e) => handleKeyDown(e, day.offset)}
-            className={`relative flex min-h-[44px] w-1/5 flex-col items-center justify-center py-1 transition-colors duration-150 active:scale-[0.96] motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sys-accent ${
+            className={`relative flex min-h-[44px] w-1/5 flex-col items-center justify-center py-1.5 transition-colors duration-150 active:scale-[0.96] motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sys-accent ${
               isSelected
                 ? "text-sys-text-primary font-bold"
                 : "text-sys-text-secondary hover:text-sys-text-primary"
             }`}
           >
-            <span className="text-xs font-semibold leading-tight">
-              {day.weekday}
+            <span className="flex items-center gap-1 text-[13px] font-semibold leading-4">
+              {day.weekday} {day.dayNum}
             </span>
-            <div className="relative flex flex-col items-center justify-center mt-0.5">
-              <span className={`text-[13px] leading-tight ${isSelected ? "font-bold text-sys-text-primary" : "font-medium text-sys-text-secondary"}`}>
-                {day.dayNum}
-              </span>
-              <DayLoad day={day.daySchedule} />
-            </div>
+            <DayLoad day={day.daySchedule} />
           </button>
         );
       })}

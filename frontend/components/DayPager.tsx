@@ -43,7 +43,7 @@ export const DayPager = memo(function DayPager({
   tomorrowDate,
   onJumpToTomorrow,
   actions,
-  timeline,
+  focusRequest,
   currentTeacherId,
   currentTeacherName,
   canPrevDay = true,
@@ -73,7 +73,7 @@ export const DayPager = memo(function DayPager({
   isWeekend?: boolean;
   isShowingTomorrow?: boolean;
   actions?: React.ReactNode;
-  timeline?: React.ReactNode;
+  focusRequest?: React.ReactNode;
   currentTeacherId?: number | null;
   currentTeacherName?: string | null;
   canPrevDay?: boolean;
@@ -264,7 +264,7 @@ export const DayPager = memo(function DayPager({
   );
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1 || (e.target instanceof Element && e.target.closest("dialog"))) return;
 
     let capturedX = 0;
     if (stageAnimRef.current?.playState === "running") {
@@ -425,13 +425,13 @@ export const DayPager = memo(function DayPager({
   const dayParts = useMemo(() => formatDayParts(schedule.date), [schedule.date]);
   const learningModeBadge = schedule.learning_mode ? (
     <span
-      className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold ${
+      className={`shrink-0 text-[11px] font-semibold ${
         schedule.learning_mode === "offline"
-          ? "border-sys-accent/30 bg-sys-accent/10 text-sys-accent"
-          : "border-sys-status-warnBg/40 bg-sys-status-warnBg/15 text-sys-status-warnText"
+          ? "text-sys-text-secondary"
+          : "text-sys-status-warnText"
       }`}
     >
-      {schedule.learning_mode === "offline" ? "Очно" : "Дистанційно"}
+      · {schedule.learning_mode === "offline" ? "Очно" : "Дистанційно"}
     </span>
   ) : null;
 
@@ -445,26 +445,10 @@ export const DayPager = memo(function DayPager({
       onTouchCancel={handleTouchCancel}
       className="w-full min-w-0 touch-pan-y flex flex-col flex-1 min-h-[calc(100dvh-12rem)] overflow-x-clip [contain:layout_style]"
     >
-      {/* Top context banners: weekend or tomorrow */}
       {isWeekend && (
-        <div className="mb-2.5">
-            <div className="flex min-h-[48px] items-center gap-3 rounded-xl border border-sys-border bg-sys-card px-3.5 py-2 text-xs">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-sys-warning">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                <line x1="16" y1="2" x2="16" y2="6" />
-                <line x1="8" y1="2" x2="8" y2="6" />
-                <line x1="3" y1="10" x2="21" y2="10" />
-              </svg>
-              <div className="flex flex-col min-w-0">
-                <span className="font-semibold text-sys-text-primary leading-tight">Сьогодні вихідний</span>
-                <span className="text-sys-text-secondary text-xs leading-tight mt-0.5">Показано найближчий навчальний день</span>
-              </div>
-            </div>
-        </div>
+        <p className="pt-1 text-xs text-sys-text-secondary">Сьогодні вихідний · найближчий навчальний день</p>
       )}
 
-
-      {/* Move the timeline with the day during a swipe */}
       <div className="relative flex-1 w-full flex flex-col overflow-x-clip [contain:layout_style]">
         <div
           ref={stageRef}
@@ -472,10 +456,10 @@ export const DayPager = memo(function DayPager({
           className="flex flex-col flex-1 w-full [backface-visibility:hidden]"
         >
           {/* Day header: як на ПК — «Понеділок, 20 жовтня» + кнопки поділитися (44x44px) */}
-          <header className="mb-3.5 flex items-center justify-between gap-2 px-0 pt-2">
-            <div className="flex flex-wrap items-baseline gap-2 min-w-0">
+          <header className="mb-1 flex items-center justify-between gap-1">
+            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <h2 className="text-xl font-bold capitalize tracking-tight truncate text-sys-text-primary">
+                <h2 className="text-lg font-bold capitalize tracking-tight truncate text-sys-text-primary">
                   {dayParts.weekday}<span className="font-normal text-sys-text-secondary">,</span>
                 </h2>
               </div>
@@ -494,9 +478,9 @@ export const DayPager = memo(function DayPager({
 
             {actions}
           </header>
-          {timeline}
+          {focusRequest}
 
-          <div className="flex flex-col flex-1 gap-3 w-full">
+          <div className={`flex flex-col w-full ${orderedLessons.length ? "schedule-day-stack" : "flex-1"}`}>
           {orderedLessons.length > 0 ? (
             orderedLessons.map((lesson) => {
               const lessonKey = `${lesson.id}-${lesson.lesson_number}`;
