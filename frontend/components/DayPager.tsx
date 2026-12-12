@@ -1,32 +1,15 @@
 "use client";
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { ScheduleResponse, Lesson } from "../lib/api";
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
-import { buildTelegramShareText } from "../lib/format";
-import { useToast } from "./ToastProvider";
-import {
-  LessonCard,
-  QuickJumpTarget,
-  ensureSharedKyivNowSnapshot,
-  getSharedKyivNowSnapshot,
-  subscribeKyivNow,
-} from "./LessonCard";
+import { LessonCard, QuickJumpTarget } from "./LessonCard";
 import type { SubjectHubTarget } from "../lib/schedule";
 import { SchedulePeriodCard } from "./SchedulePeriodCard";
-import { CoffeeIcon } from "./ui/Icons";
-import { useTheme } from "../lib/useTheme";
-import { useUserSettings } from "../lib/useUserSettings";
-import { KYIV_DATE_FMT, KYIV_TIME_FMT, UKR_WEEKDAY_LONG_FMT, UKR_DAY_MONTH_LONG_FMT } from "../lib/date";
+import { UKR_WEEKDAY_LONG_FMT, UKR_DAY_MONTH_LONG_FMT } from "../lib/date";
 import { calendarDateIsoToUtcDate } from "../lib/calendarDate";
 import { computeMobileSwipeEntryOffset } from "../lib/motion";
-
-function parseMin(t?: string): number | null {
-  if (!t) return null;
-  const [h, m] = t.trim().split(":").map(Number);
-  return Number.isNaN(h) || Number.isNaN(m) ? null : h * 60 + m;
-}
 
 function formatDayParts(dateStr?: string): { weekday: string; dayMonth: string } {
   if (!dateStr) return { weekday: "", dayMonth: "" };
@@ -59,8 +42,8 @@ export const DayPager = memo(function DayPager({
   isShowingTomorrow = false,
   tomorrowDate,
   onJumpToTomorrow,
-  weekNumber,
-  currentGroupName,
+  actions,
+  timeline,
   currentTeacherId,
   currentTeacherName,
   canPrevDay = true,
@@ -89,8 +72,8 @@ export const DayPager = memo(function DayPager({
   shouldReduceMotion?: boolean;
   isWeekend?: boolean;
   isShowingTomorrow?: boolean;
-  weekNumber?: number | null;
-  currentGroupName?: string | null;
+  actions?: React.ReactNode;
+  timeline?: React.ReactNode;
   currentTeacherId?: number | null;
   currentTeacherName?: string | null;
   canPrevDay?: boolean;
@@ -99,84 +82,6 @@ export const DayPager = memo(function DayPager({
   maxDateIso?: string | null;
   onOpenSubjectHub?: (target: SubjectHubTarget) => void;
 }) {
-  const { showToast } = useToast();
-  const { resolvedTheme } = useTheme();
-  const [kyivNow, setKyivNow] = useState<{ dateIso: string; minutes: number } | null>(() =>
-    getSharedKyivNowSnapshot()
-  );
-  const [sharingImage, setSharingImage] = useState(false);
-
-  useEffect(() => {
-    const next = ensureSharedKyivNowSnapshot();
-    setKyivNow((prev) =>
-      prev && prev.dateIso === next.dateIso && prev.minutes === next.minutes ? prev : next
-    );
-    return subscribeKyivNow(setKyivNow);
-  }, []);
-
-  const firstLesson = schedule.lessons[0];
-  const ownerLabel = useMemo(
-    () =>
-      scheduleMode === "teacher"
-        ? currentTeacherName || firstLesson?.teacher_name || "Розклад викладача"
-        : currentGroupName
-          ? `Група ${currentGroupName}`
-          : firstLesson?.group_name
-            ? `Група ${firstLesson.group_name}`
-            : "Розклад занять",
-    [scheduleMode, currentTeacherName, firstLesson?.teacher_name, currentGroupName, firstLesson?.group_name],
-  );
-
-  const { settings } = useUserSettings();
-  const activeSubgroup =
-    settings.defaultSubgroup === 1 || settings.defaultSubgroup === 2
-      ? settings.defaultSubgroup
-      : null;
-
-  const handleShareDay = async () => {
-    const text = buildTelegramShareText(schedule, scheduleMode, weekNumber, ownerLabel, {
-      subgroup: activeSubgroup,
-      currentTeacherId,
-    });
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        showToast("Розклад скопійовано!", "success");
-      } else if (typeof navigator !== "undefined" && navigator.share) {
-        await navigator.share({ text });
-      }
-    } catch {
-      if (typeof navigator !== "undefined" && navigator.share) {
-        try {
-          await navigator.share({ text });
-        } catch {}
-      }
-    }
-  };
-
-  const handleShareImage = async () => {
-    if (sharingImage) return;
-    setSharingImage(true);
-    try {
-      const { shareScheduleAsImage } = await import("../lib/shareImage");
-      const result = await shareScheduleAsImage(schedule, scheduleMode, ownerLabel, weekNumber, resolvedTheme, {
-        subgroup: activeSubgroup,
-        currentTeacherId,
-      });
-      if (result === "copied") {
-        showToast("Картинку скопійовано!", "success");
-      } else if (result === "downloaded") {
-        showToast("Картинку розкладу завантажено", "success");
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name !== "AbortError") {
-        showToast("Не вдалося створити картинку розкладу", "error");
-      }
-    } finally {
-      setSharingImage(false);
-    }
-  };
-
   // Touch swipe handling with live finger tracking, mid-flight interruptibility & WAAPI handoff
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -530,16 +435,6 @@ export const DayPager = memo(function DayPager({
     </span>
   ) : null;
 
-  const firstStart = orderedLessons.length > 0 ? parseMin(orderedLessons[0].time.split(/[-–—]/)[0]) : null;
-  const isBeforeDayStart = Boolean(
-    kyivNow &&
-    kyivNow.dateIso === schedule.date &&
-    firstStart !== null &&
-    kyivNow.minutes < firstStart &&
-    kyivNow.minutes >= firstStart - 120
-  );
-  const timeToStart = isBeforeDayStart && firstStart !== null && kyivNow ? firstStart - kyivNow.minutes : 0;
-
   return (
     <div
       ref={containerRef}
@@ -569,7 +464,7 @@ export const DayPager = memo(function DayPager({
       )}
 
 
-      {/* Unified Animated Day Stage (header + pre-lesson banner + lessons move together) */}
+      {/* Move the timeline with the day during a swipe */}
       <div className="relative flex-1 w-full flex flex-col overflow-x-clip [contain:layout_style]">
         <div
           ref={stageRef}
@@ -597,85 +492,16 @@ export const DayPager = memo(function DayPager({
               )}
             </div>
 
-            {orderedLessons.length > 0 && (
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void handleShareImage()}
-                  disabled={sharingImage}
-                  title="Скопіювати або зберегти розклад як PNG-картинку"
-                  aria-label="Поділитися картинкою розкладу"
-                  className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-sys-border bg-sys-card text-sys-text-secondary transition-colors duration-fast ease-smooth hover:border-sys-accent/40 hover:text-sys-accent active:scale-95 disabled:opacity-50"
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                    <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-                    <circle cx="9" cy="9" r="2" />
-                    <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleShareDay}
-                  title="Скопіювати розклад дня"
-                  aria-label="Скопіювати розклад дня"
-                  className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-sys-border bg-sys-card text-sys-text-secondary transition-colors duration-fast ease-smooth hover:border-sys-accent/40 hover:text-sys-accent active:scale-95"
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
-                    <polyline points="16 6 12 2 8 6" />
-                    <line x1="12" y1="2" x2="12" y2="15" />
-                  </svg>
-                </button>
-              </div>
-            )}
+            {actions}
           </header>
-
-          {/* Morning pre-lesson indicator (як на ПК) */}
-          {isBeforeDayStart && (
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-sys-border bg-sys-card px-4 py-2.5 text-xs text-sys-text-secondary shadow-xs mb-3">
-              <div className="flex items-center gap-2 shrink-0">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-sys-accent"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                <span>До початку занять</span>
-              </div>
-              <div className="flex items-center gap-1.5 text-sys-text-primary font-medium min-w-0">
-                <span className="leading-snug">
-                  <span className="whitespace-nowrap">{orderedLessons[0].lesson_number}-а пара о {orderedLessons[0].time.split(/[-–—]/)[0]}</span>{" "}
-                  <span className="whitespace-nowrap">(через {timeToStart >= 60 ? `${Math.floor(timeToStart / 60)} год${timeToStart % 60 > 0 ? ` ${timeToStart % 60} хв` : ""}` : `${timeToStart} хв`})</span>
-                </span>
-              </div>
-            </div>
-          )}
+          {timeline}
 
           <div className="flex flex-col flex-1 gap-3 w-full">
           {orderedLessons.length > 0 ? (
-            orderedLessons.map((lesson, idx) => {
+            orderedLessons.map((lesson) => {
               const lessonKey = `${lesson.id}-${lesson.lesson_number}`;
-              const prev = idx > 0 ? orderedLessons[idx - 1] : null;
-              const prevEnd = prev ? parseMin(prev.time.split(/[-–—]/)[1]) : null;
-              const currStart = parseMin(lesson.time.split(/[-–—]/)[0]);
-              const isBreakNow = Boolean(
-                kyivNow &&
-                kyivNow.dateIso === schedule.date &&
-                prevEnd !== null &&
-                currStart !== null &&
-                kyivNow.minutes >= prevEnd &&
-                kyivNow.minutes < currStart
-              );
-              const breakDuration = prevEnd !== null && currStart !== null ? currStart - prevEnd : 0;
-              const breakLeft = isBreakNow && currStart !== null && kyivNow ? currStart - kyivNow.minutes : 0;
-
               return (
                 <div key={lessonKey} className="flex flex-col gap-2.5">
-                  {isBreakNow && (
-                    <div className="flex flex-wrap items-center justify-center text-center gap-x-2 gap-y-0.5 rounded-xl border border-sys-border bg-sys-card/60 px-3 py-1.5 text-xs font-semibold text-sys-text-secondary">
-                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                        <CoffeeIcon className="w-3.5 h-3.5 shrink-0" />
-                        <span>Перерва{breakDuration > 0 ? ` ${breakDuration} хв` : ""}</span>
-                      </span>
-                      <span aria-hidden="true">•</span>
-                      <span>до {lesson.lesson_number}-ї пари залишилось <span className="whitespace-nowrap">{breakLeft} хв</span></span>
-                    </div>
-                  )}
                   <LessonCard
                     lesson={lesson}
                     targetDate={schedule.date}

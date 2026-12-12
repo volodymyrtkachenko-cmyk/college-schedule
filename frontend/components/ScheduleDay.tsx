@@ -2,27 +2,17 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ScheduleResponse, Lesson } from "../lib/api";
-import { buildTelegramShareText } from "../lib/format";
+import { LessonCard, QuickJumpTarget } from "./LessonCard";
 import {
   DESKTOP_DAY_EXIT_CLEANUP_MS,
   DESKTOP_DAY_STAGE_HEIGHT_MS,
   clampStaggerIndex,
   computeDaySwitchChoreography,
 } from "../lib/motion";
-import { useToast } from "./ToastProvider";
-import {
-  LessonCard,
-  QuickJumpTarget,
-  ensureSharedKyivNowSnapshot,
-  getSharedKyivNowSnapshot,
-  subscribeKyivNow,
-} from "./LessonCard";
 import type { HeaderLearningModeData, SubjectHubTarget } from "../lib/schedule";
 import { LearningModeBadge } from "./schedule/LearningModeBadge";
 import { SchedulePeriodCard, CompactSchedulePeriodCard } from "./SchedulePeriodCard";
-import { ClockIcon, CoffeeIcon } from "./ui/Icons";
-import { useTheme } from "../lib/useTheme";
-import { useUserSettings } from "../lib/useUserSettings";
+import { ClockIcon } from "./ui/Icons";
 import {
   UKR_DAY_MONTH_LONG_FMT,
   UKR_DAY_MONTH_SHORT_FMT,
@@ -31,12 +21,6 @@ import {
 } from "../lib/date";
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
-
-function parseMin(t?: string): number | null {
-  if (!t) return null;
-  const [h, m] = t.trim().split(":").map(Number);
-  return Number.isNaN(h) || Number.isNaN(m) ? null : h * 60 + m;
-}
 
 /** Read-only or editable list of one day’s lessons. */
 export const ScheduleDay = memo(function ScheduleDay({
@@ -53,9 +37,9 @@ export const ScheduleDay = memo(function ScheduleDay({
   onRestoreDated,
   onQuickJump,
   hideHeaderOnMobile = false,
-  weekNumber,
+  actions,
+  timeline,
   hideDayTitle = false,
-  currentGroupName,
   currentTeacherId,
   currentTeacherName,
   compactPeriod = false,
@@ -79,9 +63,9 @@ export const ScheduleDay = memo(function ScheduleDay({
   onRestoreDated?: (lesson: Lesson, date: string) => void;
   onQuickJump?: (target: QuickJumpTarget) => void;
   hideHeaderOnMobile?: boolean;
-  weekNumber?: number | null;
+  actions?: React.ReactNode;
+  timeline?: React.ReactNode;
   hideDayTitle?: boolean;
-  currentGroupName?: string | null;
   currentTeacherId?: number | null;
   currentTeacherName?: string | null;
   compactPeriod?: boolean;
@@ -92,85 +76,6 @@ export const ScheduleDay = memo(function ScheduleDay({
   learningModeBadge?: HeaderLearningModeData | null;
   onOpenSubjectHub?: (target: SubjectHubTarget) => void;
 }) {
-  const { showToast } = useToast();
-  const { resolvedTheme } = useTheme();
-  const [kyivNow, setKyivNow] = useState<{ dateIso: string; minutes: number } | null>(() =>
-    getSharedKyivNowSnapshot()
-  );
-
-  useEffect(() => {
-    const next = ensureSharedKyivNowSnapshot();
-    setKyivNow((prev) =>
-      prev && prev.dateIso === next.dateIso && prev.minutes === next.minutes ? prev : next
-    );
-    return subscribeKyivNow(setKyivNow);
-  }, []);
-
-  const firstLesson = schedule.lessons[0];
-  const ownerLabel =
-    scheduleMode === "teacher"
-      ? currentTeacherName || firstLesson?.teacher_name || "Розклад викладача"
-      : currentGroupName
-        ? `Група ${currentGroupName}`
-        : firstLesson?.group_name
-          ? `Група ${firstLesson.group_name}`
-          : "Розклад занять";
-
-  const { settings } = useUserSettings();
-  const activeSubgroup =
-    settings.defaultSubgroup === 1 || settings.defaultSubgroup === 2
-      ? settings.defaultSubgroup
-      : null;
-
-  const handleShareDay = async () => {
-    const text = buildTelegramShareText(schedule, scheduleMode, weekNumber, ownerLabel, {
-      subgroup: activeSubgroup,
-      currentTeacherId,
-    });
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        showToast("Розклад скопійовано!", "success");
-      } else if (typeof navigator !== "undefined" && navigator.share) {
-        await navigator.share({ text });
-      }
-    } catch {
-      if (typeof navigator !== "undefined" && navigator.share) {
-        try {
-          await navigator.share({ text });
-        } catch {
-          // ignore share dismiss
-        }
-      }
-    }
-  };
-
-  const [sharingImage, setSharingImage] = useState(false);
-
-  const handleShareImage = async () => {
-    if (sharingImage) return;
-    setSharingImage(true);
-    try {
-      const { shareScheduleAsImage } = await import("../lib/shareImage");
-      const result = await shareScheduleAsImage(schedule, scheduleMode, ownerLabel, weekNumber, resolvedTheme, {
-        subgroup: activeSubgroup,
-        currentTeacherId,
-      });
-      if (result === "copied") {
-        showToast("Картинку скопійовано!", "success");
-      } else if (result === "downloaded") {
-        showToast("Картинку розкладу завантажено", "success");
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name !== "AbortError") {
-        showToast("Не вдалося створити картинку розкладу", "error");
-      }
-    } finally {
-      setSharingImage(false);
-    }
-  };
-
-
   const { weekdayLabel, dayMonthLabel, dayMonthShortLabel } = useMemo(() => {
     const d = calendarDateIsoToUtcDate(schedule.date);
     return {
@@ -186,14 +91,6 @@ export const ScheduleDay = memo(function ScheduleDay({
       titleSlotRef.current.inert = hideDayTitle;
     }
   }, [hideDayTitle]);
-
-  const orderedLessons = useMemo(
-    () =>
-      [...schedule.lessons].sort(
-        (left, right) => left.lesson_number - right.lesson_number || left.id - right.id,
-      ),
-    [schedule.lessons],
-  );
 
   const currentMotionKey = mode === "day" ? `${schedule.date}-${dayMotionSeq}` : schedule.date;
   const [dayTransition, setDayTransition] = useState<{
@@ -517,39 +414,7 @@ export const ScheduleDay = memo(function ScheduleDay({
         </div>
       ) : null}
 
-      {mode === "day" && orderedLessons.length > 0 && (
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleShareImage()}
-            disabled={sharingImage}
-            title="Скопіювати або зберегти розклад як PNG-картинку"
-            aria-label="Поділитися картинкою розкладу"
-            className="h-9 px-3 gap-1.5 flex items-center justify-center rounded-xl border border-sys-border bg-sys-card text-xs font-semibold text-sys-text-secondary transition-colors duration-fast ease-smooth hover:border-sky-500/50 hover:text-sky-700 dark:hover:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-500/10 active:scale-95 disabled:opacity-50"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-sky-500 dark:text-sky-400 shrink-0">
-              <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-              <circle cx="9" cy="9" r="2" />
-              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-            </svg>
-            <span className="hidden sm:inline">Зберегти картинку</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleShareDay}
-            title="Скопіювати розклад"
-            aria-label="Скопіювати розклад дня"
-            className="h-9 px-3 gap-1.5 flex items-center justify-center rounded-xl border border-sys-border bg-sys-card text-xs font-semibold text-sys-text-secondary transition-colors duration-fast ease-smooth hover:border-emerald-500/50 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 active:scale-95"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-500 dark:text-emerald-400 shrink-0">
-              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
-              <polyline points="16 6 12 2 8 6" />
-              <line x1="12" y1="2" x2="12" y2="15" />
-            </svg>
-            <span className="hidden sm:inline">Поділитися</span>
-          </button>
-        </div>
-      )}
+      {mode === "day" && actions}
     </>
   );
 
@@ -563,22 +428,6 @@ export const ScheduleDay = memo(function ScheduleDay({
     const orderedTargetLessons = [...targetSchedule.lessons].sort(
       (left, right) => left.lesson_number - right.lesson_number || left.id - right.id,
     );
-    const firstTargetStart =
-      orderedTargetLessons.length > 0
-        ? parseMin(orderedTargetLessons[0].time.split(/[-–—]/)[0])
-        : null;
-    const isTargetBeforeStart = Boolean(
-      kyivNow &&
-      kyivNow.dateIso === targetSchedule.date &&
-      firstTargetStart !== null &&
-      kyivNow.minutes < firstTargetStart &&
-      kyivNow.minutes >= firstTargetStart - 120
-    );
-    const targetTimeToStart =
-      isTargetBeforeStart && firstTargetStart !== null && kyivNow
-        ? firstTargetStart - kyivNow.minutes
-        : 0;
-
     const emptyOrPeriodContent = targetSchedule.period_info ? (
       compactPeriod ? (
         <CompactSchedulePeriodCard period={targetSchedule.period_info} />
@@ -608,54 +457,11 @@ export const ScheduleDay = memo(function ScheduleDay({
 
     return (
       <>
-        {isTargetBeforeStart && (
-          <div
-            className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-sys-border bg-sys-card px-4 py-2.5 text-xs text-sys-text-secondary shadow-xs mb-3${motionClass}`}
-            style={
-              phase !== "static"
-                ? ({
-                    "--lesson-index": 0,
-                    "--lesson-slide-dir": dir,
-                    ...(baseDelay ? { "--lesson-base-delay": baseDelay } : {}),
-                  } as React.CSSProperties)
-                : undefined
-            }
-          >
-            <div className="flex items-center gap-2 shrink-0">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-sys-accent"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-              <span>До початку занять</span>
-            </div>
-            {orderedTargetLessons[0] && targetTimeToStart !== null && (
-              <div className="flex items-center gap-1.5 text-sys-text-primary font-medium min-w-0">
-                <span className="leading-snug">
-                  <span className="whitespace-nowrap">{orderedTargetLessons[0].lesson_number}-а пара о {orderedTargetLessons[0].time.split(/[-–—]/)[0]}</span>{" "}
-                  <span className="whitespace-nowrap">(через {targetTimeToStart >= 60 ? `${Math.floor(targetTimeToStart / 60)} год${targetTimeToStart % 60 > 0 ? ` ${targetTimeToStart % 60} хв` : ""}` : `${targetTimeToStart} хв`})</span>
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-
+        {phase !== "exit" && timeline}
         {orderedTargetLessons.length ? (
           <div className="schedule-day-stack flex flex-col">
             {orderedTargetLessons.map((lesson, idx) => {
               const lessonKey = `${lesson.id}-${lesson.lesson_number}`;
-              const prev = idx > 0 ? orderedTargetLessons[idx - 1] : null;
-              const prevEnd = prev ? parseMin(prev.time.split(/[-–—]/)[1]) : null;
-              const currStart = parseMin(lesson.time.split(/[-–—]/)[0]);
-              const isBreakNow = Boolean(
-                kyivNow &&
-                kyivNow.dateIso === targetSchedule.date &&
-                prev &&
-                prev.lesson_number !== lesson.lesson_number &&
-                prevEnd !== null &&
-                currStart !== null &&
-                kyivNow.minutes >= prevEnd &&
-                kyivNow.minutes < currStart
-              );
-              const breakDuration = prevEnd !== null && currStart !== null ? currStart - prevEnd : 0;
-              const breakLeft = isBreakNow && currStart !== null && kyivNow ? currStart - kyivNow.minutes : 0;
-
               const rowStyle =
                 phase === "exit"
                   ? ({
@@ -683,16 +489,6 @@ export const ScheduleDay = memo(function ScheduleDay({
                   className={`flex flex-col gap-2.5 relative has-[[data-open]]:z-50${motionClass}`}
                   style={rowStyle}
                 >
-                  {isBreakNow && (
-                    <div className="flex flex-wrap items-center justify-center text-center gap-x-2 gap-y-0.5 rounded-xl border border-sys-border bg-sys-card/60 px-3 py-1.5 text-xs font-semibold text-sys-text-secondary">
-                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                        <CoffeeIcon className="w-3.5 h-3.5 shrink-0" />
-                        <span>Перерва{breakDuration > 0 ? ` ${breakDuration} хв` : ""}</span>
-                      </span>
-                      <span aria-hidden="true">•</span>
-                      <span>до {lesson.lesson_number}-ї пари залишилось <span className="whitespace-nowrap">{breakLeft} хв</span></span>
-                    </div>
-                  )}
                   <LessonCard
                     lesson={lesson}
                     targetDate={targetSchedule.date}
@@ -737,7 +533,7 @@ export const ScheduleDay = memo(function ScheduleDay({
   if (mode !== "day") {
     return (
       <section className="min-w-0">
-        {(!hideDayTitle || orderedLessons.length > 0) && (
+        {(!hideDayTitle || actions) && (
           <header className={headerClassName}>{headerContent}</header>
         )}
         <div>{renderDayBody(schedule, "static", 1, 0, false)}</div>
@@ -750,7 +546,7 @@ export const ScheduleDay = memo(function ScheduleDay({
 
   return (
     <section className="relative min-w-0 [contain:layout_style]">
-      {(!hideDayTitle || orderedLessons.length > 0) && (
+      {(!hideDayTitle || actions) && (
         <header className={headerClassName}>{headerContent}</header>
       )}
       <div

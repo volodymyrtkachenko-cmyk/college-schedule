@@ -199,6 +199,7 @@ export function DesktopScheduleSidebar({
 
           <div className="mt-4">
             <DesktopDaySelector
+              week={week}
               days={weekDaysMini}
               selectedDayIndex={selectedDayIndex}
               todayActualIso={todayActualIso}

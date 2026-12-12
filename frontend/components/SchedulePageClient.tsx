@@ -23,6 +23,10 @@ import { SplashScreen } from "./SplashScreen";
 import { useToast } from "./ToastProvider";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { WeekTypeBadge } from "./WeekTypeBadge";
+import { getCalendarWeekdayMon0 } from "../lib/calendarDate";
+import { lessonKey } from "../lib/schedule/dayHelpers";
+import { DayTimeline } from "./schedule/DayTimeline";
+import { ScheduleActions, type ScheduleTool } from "./schedule/ScheduleActions";
 import { DesktopFocusDaySwitcher } from "./schedule/DesktopFocusDaySwitcher";
 import { DesktopScheduleSidebar } from "./schedule/DesktopScheduleSidebar";
 import { DesktopToolbar } from "./schedule/DesktopToolbar";
@@ -32,6 +36,7 @@ import { useKeyboardScheduleNav } from "./schedule/useKeyboardScheduleNav";
 import { useScheduleDataFetch } from "./schedule/useScheduleDataFetch";
 import { useScheduleSelection, useWeekAnchor } from "./schedule/useScheduleSelection";
 
+const ScheduleToolsDialog = dynamic(() => import("./schedule/ScheduleToolsDialog").then(m => m.ScheduleToolsDialog), { ssr: false });
 const DayPager = dynamic(() => import("./DayPager").then((m) => m.DayPager));
 const MobileWeekDaysStrip = dynamic(() => import("./MobileWeekDaysStrip").then((m) => m.MobileWeekDaysStrip));
 const ScheduleWeekGrid = dynamic(() => import("./ScheduleWeekGrid").then((m) => m.ScheduleWeekGrid));
@@ -76,8 +81,9 @@ export function SchedulePageClient({
   const { resolvedTheme, toggleTheme } = useTheme();
   const { isMounted, isDesktop } = useViewportTier();
   const desktopMotion = useDesktopMotionEnabled();
-  const { updateSetting } = useUserSettings();
-  const shouldReduceMotion = Boolean(useReducedMotion());
+  const { settings, updateSetting } = useUserSettings();
+  const reducedMotion = useReducedMotion();
+  const shouldReduceMotion = isMounted && Boolean(reducedMotion);
   const { user } = useAuth();
   const { showToast: setToast } = useToast();
   const { isTeacherUnlocked } = useTeacherAccess();
@@ -134,7 +140,6 @@ export function SchedulePageClient({
     today,
     week,
     semesterStart,
-    loading,
     completeSetup,
     isSetupComplete,
     isPrivilegedUser,
@@ -286,6 +291,8 @@ export function SchedulePageClient({
     classroomLastSyncedAt,
     formattedSyncTime,
     hasGroupTaskAccess,
+    personalTeachers,
+    personalSubgroup,
     initialClassroomReady,
     allTasks,
     sidebarTaskGroups,
@@ -375,6 +382,30 @@ export function SchedulePageClient({
     [taskDetailPayload, allTasks, isLinked]
   );
 
+  const [tool, setTool] = useState<ScheduleTool | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<string | null>(null);
+  const clearJump = useCallback(() => setJumpTarget(null), []);
+  const subgroup = settings.defaultSubgroup === 1 || settings.defaultSubgroup === 2 ? settings.defaultSubgroup : null;
+  const inferFromClassroom = mode === "student" && settings.defaultSubgroup === null && isLinked;
+  const audience = {
+    mode, currentTeacherId: teacherId, subgroup,
+    personalTeachers: inferFromClassroom ? personalTeachers : undefined,
+    personalSubgroup: inferFromClassroom ? personalSubgroup : undefined,
+  } as const;
+  const timeline = !isPreviewContext && effectiveDay && (
+    <DayTimeline
+      day={effectiveDay}
+      audience={audience}
+      jumpTarget={jumpTarget}
+      onJumpComplete={clearJump}
+    />
+  );
+  const dayActions = !isPreviewContext && (
+    <ScheduleActions date={effectiveDay.date} onOpen={setTool} />
+  );
+  const weekActions = !isPreviewContext && <ScheduleActions onOpen={setTool} />;
+  const shareDate = tool?.type === "share" ? tool.date : undefined;
+
   const backgroundShellRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = backgroundShellRef.current as (HTMLDivElement & { inert?: boolean }) | null;
@@ -387,6 +418,7 @@ export function SchedulePageClient({
     mode,
     isAnyModalOpen:
       showWelcome ||
+      Boolean(tool) ||
       weekTypeSheetOpen ||
       datePickerOpen ||
       teacherPinModalOpen ||
@@ -593,8 +625,8 @@ export function SchedulePageClient({
                       shouldReduceMotion={shouldReduceMotion}
                       isWeekend={!isPreviewContext && sel.isAutoSelectedWeekendDay}
                       isShowingTomorrow={sel.isEveningAfterLessons && isCurrentWeek}
-                      weekNumber={sel.currentWeekNumber}
-                      currentGroupName={!isPreviewContext && mode === "student" ? (sel.currentName ?? null) : null}
+                      actions={dayActions}
+                      timeline={timeline}
                       currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
                       currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                       canPrevDay={sel.canNavigatePrevDay}
@@ -603,19 +635,25 @@ export function SchedulePageClient({
                       maxDateIso={sel.maxDateIso}
                     />
                   ) : (
-                    <ScheduleWeekGrid
-                      week={effectiveWeek}
-                      todayDate={sel.todayActualIso}
-                      scheduleMode={mode}
-                      canEdit={false}
-                      onQuickJump={sel.handleQuickJump}
-                      onOpenSubjectHub={handleOpenSubjectHub}
-                      weekNumber={sel.currentWeekNumber}
-                      currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
-                      currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
-                      onSelectDay={sel.handleSelectDayFromWeek}
-                      weekSlideDir={sel.weekSlideDir}
-                    />
+                    <>
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <h2 className="font-bold">{sel.weekRange}</h2>
+                        {weekActions}
+                      </div>
+                      <ScheduleWeekGrid
+                        week={effectiveWeek}
+                        todayDate={sel.todayActualIso}
+                        scheduleMode={mode}
+                        canEdit={false}
+                        onQuickJump={sel.handleQuickJump}
+                        onOpenSubjectHub={handleOpenSubjectHub}
+                        renderDayActions={date => !isPreviewContext && <ScheduleActions date={date} onOpen={setTool} shareOnly />}
+                        currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
+                        currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
+                        onSelectDay={sel.handleSelectDayFromWeek}
+                        weekSlideDir={sel.weekSlideDir}
+                      />
+                    </>
                   )}
 
                   {!effectiveLoading &&
@@ -664,19 +702,12 @@ export function SchedulePageClient({
               ) : (() => {
                 const weekHeaderNode = (
                   <DesktopWeekHeaderBar
-                    week={effectiveWeek}
-                    mode={mode}
-                    groupId={isPreviewContext ? null : groupId}
-                    teacherId={isPreviewContext ? null : teacherId}
-                    groups={groups}
-                    teachers={teachers}
+                    actions={weekActions}
                     weekRange={sel.weekRange}
                     currentWeekNumber={sel.currentWeekNumber}
                     weekType={sel.weekType}
                     learningModeBadge={sel.headerLearningModeData}
                     activeWeekPeriodMeta={sel.activeWeekPeriodMeta}
-                    resolvedTheme={resolvedTheme}
-                    setToast={setToast}
                   />
                 );
 
@@ -694,6 +725,7 @@ export function SchedulePageClient({
                           weekType={sel.weekType}
                           weekRange={sel.weekRange}
                           learningModeBadge={sel.headerLearningModeData}
+                          week={effectiveWeek}
                           weekDaysMini={sel.weekDaysMini}
                           selectedDayIndex={sel.selectedDayIndex}
                           todayActualIso={sel.todayActualIso}
@@ -731,9 +763,9 @@ export function SchedulePageClient({
                             onQuickJump={sel.handleQuickJump}
                             onOpenSubjectHub={handleOpenSubjectHub}
                             hideHeaderOnMobile={false}
-                            weekNumber={sel.currentWeekNumber}
+                            actions={dayActions}
                             hideDayTitle={sel.isFocusEffective}
-                            currentGroupName={!isPreviewContext && mode === "student" ? (sel.currentName ?? null) : null}
+                            timeline={timeline}
                             currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
                             currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                             shouldReduceMotion={shouldReduceMotion}
@@ -795,7 +827,6 @@ export function SchedulePageClient({
                         canEdit={false}
                         onQuickJump={sel.handleQuickJump}
                         onOpenSubjectHub={handleOpenSubjectHub}
-                        weekNumber={sel.currentWeekNumber}
                         currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
                         currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                         onSelectDay={sel.handleSelectDayFromWeek}
@@ -838,6 +869,24 @@ export function SchedulePageClient({
             </div>
           )}
           </main>
+
+          {tool && !isPreviewContext && (
+            <ScheduleToolsDialog
+              tool={tool}
+              audience={audience}
+              day={shareDate ? effectiveWeek.find(d => d.date === shareDate) ?? effectiveDay : effectiveDay}
+              context={{
+                week: effectiveWeek, mode, groupId, teacherId, groups, teachers, subgroup,
+                weekRange: sel.weekRange, currentWeekNumber: sel.currentWeekNumber, weekType: sel.weekType,
+              }}
+              onSelect={(date, lesson) => {
+                setTool(null);
+                setJumpTarget(lessonKey(date, lesson));
+                sel.handleSelectDayFromWeek(date, getCalendarWeekdayMon0(date));
+              }}
+              onClose={() => setTool(null)}
+            />
+          )}
 
           <WeekTypeBottomSheet
             isOpen={weekTypeSheetOpen}

@@ -559,6 +559,8 @@ export function useScheduleDataFetch({
     classroomLastSyncedAt,
     formattedSyncTime,
     hasGroupTaskAccess,
+    personalTeachers,
+    personalSubgroup,
     initialClassroomReady,
     allTasks,
     sidebarTaskGroups,

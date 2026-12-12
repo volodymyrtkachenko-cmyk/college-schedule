@@ -10,6 +10,7 @@ import { useTeacherAccess } from "../lib/useTeacherAccess";
 import { useUserSettings } from "../lib/useUserSettings";
 import { QuickJumpTarget, parseLessonTeachers, parseLessonGroups } from "../lib/quickJump";
 import type { SubjectHubTarget } from "../lib/schedule";
+import { inferSubgroup, isScheduled, lessonKey, parseLessonMinutes } from "../lib/schedule/dayHelpers";
 import { DEFAULT_LESSON_TIMES } from "../lib/constants/lessons";
 import { useViewportTier } from "../lib/useViewportTier";
 import {
@@ -29,7 +30,6 @@ import {
   getVisibleUserNote,
   groupDualTeacherTasks,
   hasAllTasksCompleted,
-  parseMinutes,
   parseTaskDeadline,
   pluralDays,
   resolveSubgroupRooms,
@@ -149,7 +149,7 @@ export const LessonCard = memo(function LessonCard({
         sourceLesson: lesson,
       });
     },
-    [onOpenSubjectHub, lesson, scheduleMode, currentTeacherId]
+    [onOpenSubjectHub, lesson, scheduleMode, currentTeacherId, currentTeacherName]
   );
   const renderSubjectTitle = (sizeClasses: string, titleAttr?: string) => (
     <h3
@@ -172,7 +172,7 @@ export const LessonCard = memo(function LessonCard({
       )}
     </h3>
   );
-  const [startT, endT] = lesson.time.split("-");
+  const [startT, endT] = lesson.time.split(/\s*[-–—]\s*/);
 
   const [isHwOpen, setIsHwOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -285,17 +285,7 @@ export const LessonCard = memo(function LessonCard({
     if (selectedSubgroup === 1 || selectedSubgroup === 2) return selectedSubgroup;
     if (selectedSubgroup === "all") return null;
     if (!isDualTeachers || !isLinked) return null;
-    if (personalSubgroup === 1 || personalSubgroup === 2) return personalSubgroup;
-
-    const s0 = secondaryItems[0]?.name ? secondaryItems[0].name.split(/[\s.]+/)[0].toLowerCase() : "";
-    const s1 = secondaryItems[1]?.name ? secondaryItems[1].name.split(/[\s.]+/)[0].toLowerCase() : "";
-
-    const matches0 = s0 ? personalTeachers.some((pt) => pt.toLowerCase().includes(s0) || s0.includes(pt.toLowerCase())) : false;
-    const matches1 = s1 ? personalTeachers.some((pt) => pt.toLowerCase().includes(s1) || s1.includes(pt.toLowerCase())) : false;
-
-    if (matches0 && !matches1) return 1;
-    if (matches1 && !matches0) return 2;
-    return null;
+    return inferSubgroup(secondaryItems, personalSubgroup, personalTeachers);
   }, [selectedSubgroup, isDualTeachers, isLinked, personalSubgroup, secondaryItems, personalTeachers]);
 
   const handleSubgroupToggle = (target: 1 | 2 | "all") => {
@@ -307,9 +297,8 @@ export const LessonCard = memo(function LessonCard({
     }
   };
 
-  const startMin = parseMinutes(startT);
-  const endMin = parseMinutes(endT);
-  const isTodayTarget = nowState?.dateIso === targetDate;
+  const [startMin, endMin] = parseLessonMinutes(lesson.time) ?? [null, null];
+  const isTodayTarget = isScheduled(lesson) && nowState?.dateIso === targetDate;
 
   const isLive = Boolean(
     isTodayTarget && startMin !== null && endMin !== null && nowState && nowState.minutes >= startMin && nowState.minutes < endMin
@@ -357,7 +346,7 @@ export const LessonCard = memo(function LessonCard({
       active.push(t);
     }
     return { tasks: active, completedTasks: done };
-  }, [rawTasks, isLinked, submissions, personalTeachers, effectiveSubgroup]);
+  }, [rawTasks, isLinked, submissions, personalTeachers, effectiveSubgroup, isDualTeachers, secondaryItems]);
 
   const nearestDated = useMemo(
     () => tasks.find((t) => t.deadline.formattedDate || (t.deadline.day && t.deadline.month)) || null,
@@ -572,6 +561,8 @@ export const LessonCard = memo(function LessonCard({
 
   return (
     <article
+      data-lesson-key={isDay && targetDate ? lessonKey(targetDate, lesson) : undefined}
+      tabIndex={isDay ? -1 : undefined}
       data-live={isLive ? "true" : undefined}
       data-open={isHwOpen || moreOpen ? "true" : undefined}
       draggable={canMove}

@@ -158,6 +158,8 @@ export function AppDialog({
     };
 
     const handleNativeClose = () => {
+      // A queued close event may arrive after the same dialog has reopened.
+      if (dialog.open) return;
       if (isOpenRef.current) {
         onCloseRef.current();
       } else if (!closingManagedRef.current) {

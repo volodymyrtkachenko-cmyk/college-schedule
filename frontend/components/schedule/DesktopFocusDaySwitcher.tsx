@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { ScheduleResponse } from "../../lib/api";
 import type { HeaderLearningModeData, WeekDayMini } from "../../lib/schedule";
 import { DesktopDaySelector } from "./DesktopDaySelector";
 import { LearningModeBadge } from "./LearningModeBadge";
@@ -13,6 +14,7 @@ interface DesktopFocusDaySwitcherProps {
   weekType: string;
   weekRange: string;
   learningModeBadge?: HeaderLearningModeData | null;
+  week: ScheduleResponse[];
   weekDaysMini: WeekDayMini[];
   selectedDayIndex: number;
   todayActualIso: string;
@@ -28,6 +30,7 @@ export function DesktopFocusDaySwitcher({
   weekType,
   weekRange,
   learningModeBadge = null,
+  week,
   weekDaysMini,
   selectedDayIndex,
   todayActualIso,
@@ -101,6 +104,7 @@ export function DesktopFocusDaySwitcher({
           </div>
 
           <DesktopDaySelector
+            week={week}
             days={weekDaysMini}
             selectedDayIndex={selectedDayIndex}
             todayActualIso={todayActualIso}

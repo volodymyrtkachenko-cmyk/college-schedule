@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Lesson, ScheduleResponse } from "../lib/api";
+import { getDaySlots } from "../lib/schedule/dayHelpers";
+import { formatPlural } from "../lib/format";
 import { canMoveLesson } from "../lib/scheduleMove";
 import { ScheduleDay } from "./ScheduleDay";
 import { LessonCard, QuickJumpTarget } from "./LessonCard";
@@ -69,7 +71,7 @@ export function ScheduleWeekGrid({
   canPasteDay,
   onToggleShortenedDay,
   onOpenPermanentSchedule,
-  weekNumber,
+  renderDayActions,
   currentTeacherId,
   currentTeacherName,
   onOpenSubjectHub,
@@ -113,7 +115,7 @@ export function ScheduleWeekGrid({
   canPasteDay?: boolean;
   onToggleShortenedDay?: (date: string) => void;
   onOpenPermanentSchedule?: (lesson: Lesson) => void;
-  weekNumber?: number | null;
+  renderDayActions?: (date: string) => React.ReactNode;
   currentTeacherId?: number | null;
   currentTeacherName?: string | null;
   onOpenSubjectHub?: (target: SubjectHubTarget) => void;
@@ -145,6 +147,83 @@ export function ScheduleWeekGrid({
       revalidated: true,
     });
   }
+
+  const [clientTodayIso, setClientTodayIso] = useState<string>(() => todayDate ?? "");
+  useIsomorphicLayoutEffect(() => {
+    setClientTodayIso(todayDate ?? KYIV_DATE_FMT.format(getSyncedNow()));
+  }, [todayDate]);
+  const kyivTodayIso = todayDate ?? clientTodayIso;
+
+  const allLessonNumbers = useMemo(() => {
+    let max = 4;
+    for (const d of week) {
+      for (const l of d.lessons) {
+        if (l.lesson_number > max) max = l.lesson_number;
+      }
+    }
+    const res: number[] = [];
+    for (let i = 1; i <= max; i++) res.push(i);
+    return res;
+  }, [week]);
+
+  const weekDaysMeta = useMemo(() => {
+    return week.map((day) => {
+      const slots = new Map<number, Lesson[]>();
+      let firstLessonNum = 99;
+      let lastLessonNum = 0;
+
+      for (const lesson of day.lessons) {
+        const list = slots.get(lesson.lesson_number);
+        if (list) {
+          list.push(lesson);
+        } else {
+          slots.set(lesson.lesson_number, [lesson]);
+        }
+        if (lesson.lesson_number < firstLessonNum) firstLessonNum = lesson.lesson_number;
+        if (lesson.lesson_number >= lastLessonNum) {
+          lastLessonNum = lesson.lesson_number;
+        }
+      }
+
+      const active = getDaySlots(day);
+      const count = active.length;
+      const latestLesson = active[count - 1]?.lessons[0];
+      const periodMeta = day.period_info ? getPeriodMeta(day.period_info) : null;
+      let latestEnd: string | null = null;
+      if (latestLesson?.time) {
+        const parts = latestLesson.time.split(/[-–—]/);
+        if (parts[1]) latestEnd = parts[1].trim();
+      }
+      const summaryText =
+        count > 0
+          ? `${formatPlural(count, "пара", "пари", "пар")}${latestEnd ? ` · до ${latestEnd}` : ""}`
+          : periodMeta
+          ? `${periodMeta.icon} ${periodMeta.shortLabel.toLowerCase()}`
+          : "пар немає";
+
+      return {
+        day,
+        slots,
+        firstLessonNum,
+        lastLessonNum,
+        summaryText,
+        periodMeta,
+      };
+    });
+  }, [week]);
+
+  const allDaysInPeriod = useMemo(() => {
+    return week.length > 0 && week.every((d) => Boolean(d.period_info) && d.lessons.length === 0);
+  }, [week]);
+
+  const { isMounted, isDesktop, isTablet, isMobile } = useViewportTier();
+  const desktopMotion = useDesktopMotionEnabled();
+  const renderDesktop = !isMounted || isDesktop;
+  const renderTablet = !isMounted || isTablet;
+  const renderMobile = !isMounted || isMobile;
+
+  const weekSlideAttr = weekSlideDir ? (weekSlideDir > 0 ? "next" : "prev") : undefined;
+  const weekGridRef = useRef<HTMLDivElement | null>(null);
 
   if (canEdit) {
     return (
@@ -203,82 +282,6 @@ export function ScheduleWeekGrid({
     );
   }
 
-  const [clientTodayIso, setClientTodayIso] = useState<string>(() => todayDate ?? "");
-  useIsomorphicLayoutEffect(() => {
-    setClientTodayIso(todayDate ?? KYIV_DATE_FMT.format(getSyncedNow()));
-  }, [todayDate]);
-  const kyivTodayIso = todayDate ?? clientTodayIso;
-
-  const allLessonNumbers = useMemo(() => {
-    let max = 4;
-    for (const d of week) {
-      for (const l of d.lessons) {
-        if (l.lesson_number > max) max = l.lesson_number;
-      }
-    }
-    const res: number[] = [];
-    for (let i = 1; i <= max; i++) res.push(i);
-    return res;
-  }, [week]);
-
-  const weekDaysMeta = useMemo(() => {
-    return week.map((day) => {
-      const slots = new Map<number, Lesson[]>();
-      let firstLessonNum = 99;
-      let lastLessonNum = 0;
-      let latestLesson: Lesson | null = null;
-
-      for (const lesson of day.lessons) {
-        const list = slots.get(lesson.lesson_number);
-        if (list) {
-          list.push(lesson);
-        } else {
-          slots.set(lesson.lesson_number, [lesson]);
-        }
-        if (lesson.lesson_number < firstLessonNum) firstLessonNum = lesson.lesson_number;
-        if (lesson.lesson_number >= lastLessonNum) {
-          lastLessonNum = lesson.lesson_number;
-          latestLesson = lesson;
-        }
-      }
-
-      const count = day.lessons.length;
-      const periodMeta = day.period_info ? getPeriodMeta(day.period_info) : null;
-      let latestEnd: string | null = null;
-      if (latestLesson?.time) {
-        const parts = latestLesson.time.split("-");
-        if (parts[1]) latestEnd = parts[1].trim();
-      }
-      const summaryText =
-        count > 0
-          ? `${count} ${count === 1 ? "пара" : count < 5 ? "пари" : "пар"}${latestEnd ? ` · до ${latestEnd}` : ""}`
-          : periodMeta
-          ? `${periodMeta.icon} ${periodMeta.shortLabel.toLowerCase()}`
-          : "пар немає";
-
-      return {
-        day,
-        slots,
-        firstLessonNum,
-        lastLessonNum,
-        summaryText,
-        periodMeta,
-      };
-    });
-  }, [week]);
-
-  const allDaysInPeriod = useMemo(() => {
-    return week.length > 0 && week.every((d) => Boolean(d.period_info) && d.lessons.length === 0);
-  }, [week]);
-
-  const { isMounted, isDesktop, isTablet, isMobile } = useViewportTier();
-  const desktopMotion = useDesktopMotionEnabled();
-  const renderDesktop = !isMounted || isDesktop;
-  const renderTablet = !isMounted || isTablet;
-  const renderMobile = !isMounted || isMobile;
-
-  const weekSlideAttr = weekSlideDir ? (weekSlideDir > 0 ? "next" : "prev") : undefined;
-  const weekGridRef = useRef<HTMLDivElement | null>(null);
   const setFocusDayCol = (col: number | null) => {
     const el = weekGridRef.current;
     if (!el) return;
@@ -706,7 +709,7 @@ export function ScheduleWeekGrid({
                 currentTeacherName={currentTeacherName}
                 onQuickJump={onQuickJump}
                 isToday={day.date === kyivTodayIso}
-                weekNumber={weekNumber}
+                actions={renderDayActions?.(day.date)}
                 compactPeriod={allDaysInPeriod}
                 onOpenSubjectHub={onOpenSubjectHub}
               />

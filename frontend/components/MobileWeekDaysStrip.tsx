@@ -2,6 +2,7 @@
 
 import { memo, useMemo } from "react";
 import { ScheduleResponse } from "../lib/api";
+import { DayLoad } from "./schedule/DayLoad";
 import { formatKyivDateIso } from "../lib/date";
 import { addDaysToCalendarIso } from "../lib/calendarDate";
 
@@ -30,26 +31,24 @@ export const MobileWeekDaysStrip = memo(function MobileWeekDaysStrip({
       const dateIso = addDaysToCalendarIso(anchorIso, offset);
       const dayNum = Number(dateIso.slice(8, 10));
       const daySchedule = week?.find((s) => s.date === dateIso);
-      const hasPeriod = Boolean(daySchedule?.period_info && daySchedule.lessons.length === 0);
       return {
         offset,
         weekday: WEEKDAYS[offset],
         dayNum,
         dateIso,
         isToday: isCurrentWeek && dateIso === todayIso,
-        hasPeriod,
+        daySchedule,
       };
     });
   }, [weekAnchorDate, isCurrentWeek, todayIso, week]);
 
-  const handleKeyDown = (e: React.KeyboardEvent, index: number) => {
-    if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      onSelectDay(Math.max(0, index - 1));
-    } else if (e.key === "ArrowRight") {
-      e.preventDefault();
-      onSelectDay(Math.min(4, index + 1));
-    }
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = Math.min(4, Math.max(0, index + (e.key === "ArrowLeft" ? -1 : 1)));
+    onSelectDay(target);
+    e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
   };
 
   return (
@@ -80,7 +79,7 @@ export const MobileWeekDaysStrip = memo(function MobileWeekDaysStrip({
             tabIndex={isSelected ? 0 : -1}
             onClick={() => onSelectDay(day.offset)}
             onKeyDown={(e) => handleKeyDown(e, day.offset)}
-            className={`relative flex min-h-[44px] w-1/5 flex-col items-center justify-center py-1 transition-colors duration-150 active:scale-[0.96] motion-reduce:transition-none focus:outline-none ${
+            className={`relative flex min-h-[44px] w-1/5 flex-col items-center justify-center py-1 transition-colors duration-150 active:scale-[0.96] motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sys-accent ${
               isSelected
                 ? "text-sys-text-primary font-bold"
                 : "text-sys-text-secondary hover:text-sys-text-primary"
@@ -93,12 +92,7 @@ export const MobileWeekDaysStrip = memo(function MobileWeekDaysStrip({
               <span className={`text-[13px] leading-tight ${isSelected ? "font-bold text-sys-text-primary" : "font-medium text-sys-text-secondary"}`}>
                 {day.dayNum}
               </span>
-              {day.hasPeriod && (
-                <span
-                  title="Спеціальний період"
-                  className="h-1.5 w-1.5 rounded-full bg-violet-400 dark:bg-violet-300 mt-0.5 shadow-xs"
-                />
-              )}
+              <DayLoad day={day.daySchedule} />
             </div>
           </button>
         );

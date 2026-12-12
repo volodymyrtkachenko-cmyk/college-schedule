@@ -1,3 +1,4 @@
+import { inferSubgroup } from "./dayHelpers";
 import type {
   AcademicEvent,
   LearningMode,
@@ -467,16 +468,7 @@ export function resolveSubjectLessonDetails(
   if (defaultSubgroup === 1 || defaultSubgroup === 2) {
     effectiveSubgroup = defaultSubgroup;
   } else if (defaultSubgroup !== "all" && isDualTeachers && isLinked) {
-    if (personalSubgroup === 1 || personalSubgroup === 2) {
-      effectiveSubgroup = personalSubgroup;
-    } else {
-      const s0 = teachers[0]?.name ? teachers[0].name.split(/[\s.]+/)[0].toLowerCase() : "";
-      const s1 = teachers[1]?.name ? teachers[1].name.split(/[\s.]+/)[0].toLowerCase() : "";
-      const matches0 = s0 ? personalTeachers.some((pt) => pt.toLowerCase().includes(s0) || s0.includes(pt.toLowerCase())) : false;
-      const matches1 = s1 ? personalTeachers.some((pt) => pt.toLowerCase().includes(s1) || s1.includes(pt.toLowerCase())) : false;
-      if (matches0 && !matches1) effectiveSubgroup = 1;
-      else if (matches1 && !matches0) effectiveSubgroup = 2;
-    }
+    effectiveSubgroup = inferSubgroup(teachers, personalSubgroup, personalTeachers);
   }
 
   const meetings = extractOnlineMeetings(

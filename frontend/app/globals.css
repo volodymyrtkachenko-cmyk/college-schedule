@@ -2432,8 +2432,8 @@ html[data-surface="glass"] #desktop-sections-menu {
   --lesson-day-pad-x-sm: 1.5rem;
   --lesson-day-pad-y-sm: 1.5rem;
   --lesson-day-pad-x-lg: 1.75rem;
-  --lesson-day-pad-y-lg: 1.75rem;
-  --lesson-day-min-h: 140px;
+  --lesson-day-pad-y-lg: 1.125rem;
+  --lesson-day-min-h: 110px;
   --lesson-week-pad: 0.625rem;
   --lesson-stack-gap: 0.75rem;
   --lesson-live-extra-b: 0.2rem;
@@ -2499,6 +2499,11 @@ html[data-density="relaxed"] {
 
 .lesson-card-day {
   padding: var(--lesson-day-pad-y) var(--lesson-day-pad-x);
+}
+
+.lesson-card-day[data-lesson-key]:focus {
+  outline: 2px solid rgb(var(--sys-accent));
+  outline-offset: 2px;
 }
 
 .lesson-card-day:not([data-open="true"]) {

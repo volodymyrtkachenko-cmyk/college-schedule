@@ -133,7 +133,6 @@ interface UseScheduleSelectionParams {
   today: ScheduleResponse | null;
   week: ScheduleResponse[];
   semesterStart: string | null;
-  loading: boolean;
   completeSetup: () => void;
   isSetupComplete?: boolean;
   isPrivilegedUser: boolean;
@@ -159,7 +158,6 @@ export function useScheduleSelection({
   today,
   week,
   semesterStart,
-  loading,
   completeSetup,
   isSetupComplete = false,
   isPrivilegedUser,
@@ -323,18 +321,6 @@ export function useScheduleSelection({
   useEffect(() => {
     if (teacherId) recordRecentTeacher(teacherId);
   }, [teacherId, recordRecentTeacher]);
-
-  // Auto-scroll to live card on mobile after schedule finishes loading
-  useEffect(() => {
-    if (loading) return;
-    const timer = setTimeout(() => {
-      const liveCard = document.querySelector('[data-live="true"]');
-      if (liveCard && window.innerWidth < 768) {
-        liveCard.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [loading, view, groupId, teacherId]);
 
   const syncBrowserUrl = useCallback(
     (targetMode: "student" | "teacher", id: number) => {
