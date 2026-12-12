@@ -38,6 +38,8 @@ import {
   resolveDisplayDaySchedule,
   resolveWeekType,
 } from "../../lib/schedule";
+import { readStoredItem } from "../../lib/browserStorage";
+import { parseSharedPeriod, type SharedPeriod } from "../../lib/schedule/shareLink";
 import { toTeacherSlug } from "../../lib/slug";
 import { useMobileNav } from "../../lib/useMobileNav";
 import { useRecentSelections } from "../../lib/useRecentSelections";
@@ -59,10 +61,15 @@ export interface ReturnTarget {
   label: string;
 }
 
-export function useWeekAnchor(ssrNowIso?: string) {
+export function useWeekAnchor(ssrNowIso?: string, publicRoute = false) {
+  // Static routes render PublicWeek until hydration. Choose the linked week before
+  // the first client request so a slow response for today cannot replace it.
+  const [sharedPeriod] = useState(() => publicRoute && typeof window !== "undefined"
+    ? parseSharedPeriod(window.location.search, readStoredItem("schedule:semesterStart"), getKyivMaxPublicDateIso())
+    : undefined);
   const [nowRefDate, setNowRefDate] = useState<Date>(() => resolveClockDate(ssrNowIso));
   const [weekAnchorDate, setWeekAnchorDate] = useState<Date>(() =>
-    getKyivInitialWeekAnchor(resolveClockDate(ssrNowIso))
+    sharedPeriod ? calendarDateIsoToUtcDate(sharedPeriod.weekStart) : getKyivInitialWeekAnchor(resolveClockDate(ssrNowIso))
   );
   const lastActiveDateRef = useRef<string>(KYIV_DATE_FMT.format(resolveClockDate(ssrNowIso)));
 
@@ -72,13 +79,14 @@ export function useWeekAnchor(ssrNowIso?: string) {
     const liveAnchor = getKyivInitialWeekAnchor(liveNow);
     setNowRefDate(liveNow);
     if (liveIso !== lastActiveDateRef.current) {
-      const ssrAnchor = getKyivInitialWeekAnchor(resolveClockDate(ssrNowIso));
       lastActiveDateRef.current = liveIso;
+      if (sharedPeriod) return;
+      const ssrAnchor = getKyivInitialWeekAnchor(resolveClockDate(ssrNowIso));
       setWeekAnchorDate((prev) =>
         Math.abs(prev.getTime() - ssrAnchor.getTime()) < 1000 * 60 * 60 * 24 ? liveAnchor : prev
       );
     }
-  }, [ssrNowIso]);
+  }, [ssrNowIso, sharedPeriod]);
 
   useEffect(() => {
     const handleVisibility = () => {
@@ -92,6 +100,7 @@ export function useWeekAnchor(ssrNowIso?: string) {
           lastActiveDateRef.current = todayStr;
           setNowRefDate(liveNow);
           setWeekAnchorDate((prev) => {
+            if (sharedPeriod && formatKyivDateIso(prev) === sharedPeriod.weekStart) return prev;
             const currentAnchor = getKyivInitialWeekAnchor(liveNow);
             const wasPreviousCurrentWeek =
               formatKyivDateIso(prev) === prevAnchorIso ||
@@ -103,7 +112,7 @@ export function useWeekAnchor(ssrNowIso?: string) {
     };
     window.addEventListener("visibilitychange", handleVisibility);
     return () => window.removeEventListener("visibilitychange", handleVisibility);
-  }, []);
+  }, [sharedPeriod]);
 
   const isCurrentWeek = useMemo(() => {
     const currentAnchor = getKyivInitialWeekAnchor(nowRefDate);
@@ -115,7 +124,7 @@ export function useWeekAnchor(ssrNowIso?: string) {
     [weekAnchorDate]
   );
 
-  return { weekAnchorDate, setWeekAnchorDate, isCurrentWeek, weekStartStr };
+  return { weekAnchorDate, setWeekAnchorDate, isCurrentWeek, weekStartStr, sharedPeriod };
 }
 
 interface UseScheduleSelectionParams {
@@ -138,6 +147,7 @@ interface UseScheduleSelectionParams {
   isPrivilegedUser: boolean;
   setToast: (msg: string, type?: "success" | "error" | "info") => void;
   ssrNowIso?: string;
+  sharedPeriod?: SharedPeriod | null;
   initialGroupId?: number;
   initialTeacherId?: number;
   initialMode?: "student" | "teacher";
@@ -163,6 +173,7 @@ export function useScheduleSelection({
   isPrivilegedUser,
   setToast,
   ssrNowIso,
+  sharedPeriod,
   initialGroupId,
   initialTeacherId,
   initialMode,
@@ -208,7 +219,7 @@ export function useScheduleSelection({
     [canNavigatePrevWeek, canNavigateNextWeek, weekAnchorDate, minDateIso, maxDateIso, setWeekAnchorDate]
   );
 
-  const [view, setView] = useState<"today" | "week">("today");
+  const [view, setView] = useState<"today" | "week">(sharedPeriod?.view ?? "today");
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
 
   useIsomorphicLayoutEffect(() => {
@@ -217,11 +228,8 @@ export function useScheduleSelection({
       if (saved !== null) {
         setIsFocusMode(saved === "true");
       }
-      if (window.innerWidth >= 1024) {
-        const defaultDesktop = (localStorage.getItem("schedule:default_view_desktop") as "week" | "today") || "today";
-        setView(defaultDesktop);
-      } else {
-        setView("today");
+      if (!sharedPeriod && window.innerWidth >= 1024 && localStorage.getItem("schedule:default_view_desktop") === "week") {
+        setView("week");
       }
     } catch {}
 
@@ -238,7 +246,7 @@ export function useScheduleSelection({
 
     window.addEventListener("schedule-settings-change", handleSettingsChange);
     return () => window.removeEventListener("schedule-settings-change", handleSettingsChange);
-  }, []);
+  }, [sharedPeriod]);
 
   const toggleFocusMode = useCallback(() => {
     setIsFocusMode((prev) => {
@@ -619,13 +627,14 @@ export function useScheduleSelection({
 
   // SSR uses injected Kyiv reference clock; live clock and post-15:20 evening advance sync on client
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(() =>
-    getActualTodayIndex(resolveClockDate(ssrNowIso))
+    sharedPeriod?.dayIndex ?? getActualTodayIndex(resolveClockDate(ssrNowIso))
   );
 
   useIsomorphicLayoutEffect(() => {
     const syncLiveClock = () => {
       const liveNow = getSyncedNow();
       setClockNow(liveNow);
+      if (sharedPeriod) return;
       const eveningIdx = getEveningSelectedDayIndex(liveNow);
       if (eveningIdx !== null) {
         setSelectedDayIndex(eveningIdx);
@@ -646,7 +655,23 @@ export function useScheduleSelection({
     };
     window.addEventListener("visibilitychange", onVisible);
     return () => window.removeEventListener("visibilitychange", onVisible);
-  }, [ssrNowIso]);
+  }, [ssrNowIso, sharedPeriod]);
+
+  // Check the semester boundary again when the authoritative setting arrives.
+  const notifiedInvalidPeriod = useRef(false);
+  useEffect(() => {
+    if (sharedPeriod === undefined || notifiedInvalidPeriod.current) return;
+    if (sharedPeriod) {
+      if (!minDateIso || formatKyivDateIso(weekAnchorDate) !== sharedPeriod.weekStart) return;
+      const lastDay = addDaysToCalendarIso(sharedPeriod.weekStart, sharedPeriod.view === "week" ? 4 : sharedPeriod.dayIndex);
+      if (lastDay >= minDateIso) return;
+      const now = getSyncedNow();
+      setWeekAnchorDate(getKyivInitialWeekAnchor(now));
+      setSelectedDayIndex(getActualTodayIndex(now));
+    }
+    notifiedInvalidPeriod.current = true;
+    setToast("Дата за посиланням недоступна. Відкрито поточний навчальний тиждень.", "info");
+  }, [sharedPeriod, minDateIso, weekAnchorDate, setWeekAnchorDate, setToast]);
 
   const activeDayDate = useMemo(
     () => addDaysToCalendarIso(formatKyivDateIso(weekAnchorDate), selectedDayIndex),

@@ -100,7 +100,8 @@ export function SchedulePageClient({
   const showMobile = !isMounted || !isDesktop;
   const isPrivilegedUser = Boolean(user && canAccessAdmin(user));
 
-  const { weekAnchorDate, setWeekAnchorDate, isCurrentWeek, weekStartStr } = useWeekAnchor(ssrNowIso);
+  const { weekAnchorDate, setWeekAnchorDate, isCurrentWeek, weekStartStr, sharedPeriod } =
+    useWeekAnchor(ssrNowIso, Boolean(initialGroupId || initialTeacherId));
   const {
     isSetupComplete,
     completeSetup,
@@ -132,6 +133,7 @@ export function SchedulePageClient({
   );
 
   const sel = useScheduleSelection({
+    sharedPeriod,
     weekAnchorDate,
     setWeekAnchorDate,
     isCurrentWeek,

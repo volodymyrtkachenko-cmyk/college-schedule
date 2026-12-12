@@ -1,5 +1,5 @@
 import type { ScheduleResponse } from "../api";
-import { addDaysToCalendarIso, diffCalendarWeeks, parseCalendarDateIso } from "../calendarDate";
+import { addDaysToCalendarIso, diffCalendarDays, diffCalendarWeeks, parseCalendarDateIso } from "../calendarDate";
 import { formatKyivDateIso } from "../date";
 
 const memoryCache = new Map<
@@ -94,7 +94,7 @@ export function buildScheduleStorageKeys(params: {
   const todayKey = `schedule:today:${targetKey}${cancelSuffix}${storageTier}`;
   const weekKey = `schedule:week:${targetKey}:${dateKey}${cancelSuffix}${storageTier}`;
   const memKey = `${todayKey}|${weekKey}|${authSig}`;
-  return { authSig, storageTier, targetKey, cancelSuffix, todayKey, weekKey, memKey };
+  return { authSig, storageTier, targetKey, cancelSuffix, dateKey, todayKey, weekKey, memKey };
 }
 
 export function clearWeekMemory() {
@@ -118,7 +118,9 @@ export function rememberPublicWeek(keys: ReturnType<typeof buildScheduleStorageK
   if (keys.storageTier !== ":guest" || keys.cancelSuffix) return;
   try {
     const store = window.localStorage;
-    if (store.getItem(keys.weekKey)) return;
+    const saved = store.getItem(keys.weekKey);
+    if (saved && parseWeek(saved, keys.dateKey)) return;
+    store.removeItem(`schedule:fetched_at:${keys.weekKey}`);
     store.setItem(keys.weekKey, rawJson);
     pruneOldScheduleCache(keys.targetKey);
   } catch {
@@ -156,8 +158,12 @@ function parseWeek(raw: string, start: string): ScheduleResponse[] | null {
     const days: ScheduleResponse[] = JSON.parse(raw);
     if (!Array.isArray(days) || !days.length || days.length > 7) return null;
     const end = addDaysToCalendarIso(start, 6);
-    return days.every(day => day && parseCalendarDateIso(day.date) &&
-      day.date >= start && day.date <= end && Array.isArray(day.lessons)) ? days : null;
+    const valid = days.every((day, index) => day && parseCalendarDateIso(day.date) &&
+      day.date >= start && day.date <= end && (!index || days[index - 1].date < day.date) &&
+      Array.isArray(day.lessons) && day.lessons.every(lesson =>
+        Number.isInteger(lesson?.lesson_number) && typeof lesson.time === "string"
+      ));
+    return valid ? days : null;
   } catch {
     return null;
   }
@@ -219,8 +225,9 @@ function findFallbackScheduleFromStorage(params: {
     if (bestRaw) {
       const parsedWeek = parseWeek(bestRaw, bestDate);
       if (parsedWeek) {
-        const remappedWeek: ScheduleResponse[] = parsedWeek.map((dayItem, idx) => {
-          const mappedIso = addDaysToCalendarIso(dateKey, idx);
+        const remappedWeek: ScheduleResponse[] = parsedWeek.map(dayItem => {
+          // A partial cache can start midweek or omit a holiday. Preserve weekdays.
+          const mappedIso = addDaysToCalendarIso(dateKey, diffCalendarDays(dayItem.date, bestDate));
           const safeLessons = dayItem.lessons
             .filter((l) => !l.is_replacement && !l.is_cancelled && !l.event_type && !l.moved_to_date)
             .map((l) => {

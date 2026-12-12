@@ -8,10 +8,11 @@ import { formatWeekShareText } from "../../lib/schedule";
 import { buildCalendar, downloadCalendar } from "../../lib/schedule/calendarExport";
 import { isChange, lessonKey, resolveScheduleOwnerLabel } from "../../lib/schedule/dayHelpers";
 import { filterWeek, weekEntries, type Audience, type WeekFilter } from "../../lib/schedule/planner";
+import { scheduleShareUrl } from "../../lib/schedule/shareLink";
 import { useTheme } from "../../lib/useTheme";
 import { useToast } from "../ToastProvider";
 import { AppDialog } from "../ui/AppDialog";
-import { CalendarIcon, ChevronRightIcon, ClipboardListIcon, CloseIcon, SearchIcon } from "../ui/Icons";
+import { CalendarIcon, ChevronRightIcon, ClipboardListIcon, CloseIcon, LinkIcon, SearchIcon } from "../ui/Icons";
 import type { ScheduleTool } from "./ScheduleActions";
 
 type WeekContext = Parameters<typeof formatWeekShareText>[0];
@@ -105,18 +106,31 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
   const [error, setError] = useState("");
   const { week, mode, currentWeekNumber, weekRange, teacherId, subgroup, groups, groupId, teachers } = context;
   const selected = wholeWeek ? undefined : day;
-  const owner = resolveScheduleOwnerLabel(mode, groups.find(g => g.id === groupId)?.name,
-    teachers.find(t => t.id === teacherId)?.name, selected?.lessons ?? week[0]?.lessons);
+  const groupName = groups.find(g => g.id === groupId)?.name;
+  const teacherName = teachers.find(t => t.id === teacherId)?.name;
+  const owner = resolveScheduleOwnerLabel(mode, groupName, teacherName, selected?.lessons ?? week[0]?.lessons);
+  const shareUrl = scheduleShareUrl(mode, mode === "student" ? groupName : teacherName,
+    selected?.date ?? week[0]?.date, wholeWeek);
+  const [manualCopy, setManualCopy] = useState(false);
   const options = { subgroup, currentTeacherId: teacherId };
   const calendar = useMemo(() => buildCalendar(selected ? [selected] : week, audience, reminder),
     [selected, week, audience, reminder]);
 
-  async function share(kind: "image" | "text" | "calendar") {
+  async function share(kind: "link" | "image" | "text" | "calendar") {
     setBusy(true);
     setError("");
     try {
       let message = "";
-      if (kind === "calendar") {
+      if (kind === "link") {
+        if (!shareUrl) return;
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          message = "Посилання скопійовано";
+        } catch {
+          setManualCopy(true);
+          return;
+        }
+      } else if (kind === "calendar") {
         downloadCalendar(calendar.content, "dfkr-" + (selected?.date ?? "week-" + week[0].date));
       } else if (kind === "image") {
         const images = await import("../../lib/shareImage");
@@ -150,7 +164,7 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
         <div className="grid grid-cols-2 p-1 rounded-xl bg-sys-bg gap-1 mb-3">
           {[false, true].map(isWeek => (
             <button type="button" key={String(isWeek)} aria-pressed={wholeWeek === isWeek} disabled={busy}
-              onClick={() => { setWholeWeek(isWeek); setError(""); }}
+              onClick={() => { setWholeWeek(isWeek); setError(""); setManualCopy(false); }}
               className={`h-10 text-sm font-semibold rounded-lg ${wholeWeek === isWeek ? "bg-sys-card shadow-sm text-sys-accent" : "text-sys-text-secondary"}`}>
               {isWeek ? "Весь тиждень" : UKR_DAY_MONTH_LONG_FMT.format(calendarDateIsoToUtcDate(day.date))}
             </button>
@@ -159,6 +173,17 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
       )}
       <p className="text-sm font-medium mb-3">{owner} · {selected ? dayLabel(selected.date) : weekRange}</p>
       <div className="grid grid-cols-2 gap-2">
+        {shareUrl && (manualCopy ? (
+          <label className="col-span-2 text-sm">
+            Скопіюйте посилання вручну
+            <input autoFocus readOnly value={shareUrl} onFocus={e => e.currentTarget.select()}
+              onClick={e => e.currentTarget.select()} className="form-control mt-1 w-full px-3 py-2 text-base" />
+          </label>
+        ) : (
+          <button type="button" className={shareButton + " col-span-2 text-sys-accent"} disabled={busy} onClick={() => share("link")}>
+            <LinkIcon className="size-4" /> Скопіювати посилання
+          </button>
+        ))}
         <button type="button" className={shareButton} disabled={busy} onClick={() => share("text")}>
           <ClipboardListIcon /> Текст
         </button>

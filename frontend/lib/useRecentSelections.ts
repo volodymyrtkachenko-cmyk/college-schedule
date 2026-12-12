@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
+import { readStoredItem } from "./browserStorage";
 import { getLinkedGroupId } from "./useClassroomSubmissions";
 
 export const MAX_RECENT_SELECTIONS = 5;
@@ -24,7 +25,7 @@ const _subscribers = new Set<() => void>();
 function parseStoredIds(key: string): number[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem(key);
+    const raw = readStoredItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -41,7 +42,7 @@ function resolveRecentGroupIds(): number[] {
   if (typeof window === "undefined") return [];
   const stored = parseStoredIds(RECENT_GROUPS_STORAGE_KEY);
   const linkedGid = getLinkedGroupId();
-  const currentSelectedGid = Number(localStorage.getItem("schedule:groupId")) || null;
+  const currentSelectedGid = Number(readStoredItem("schedule:groupId")) || null;
 
   const result: number[] = [];
 
@@ -68,7 +69,7 @@ function resolveRecentGroupIds(): number[] {
 function resolveRecentTeacherIds(): number[] {
   if (typeof window === "undefined") return [];
   const stored = parseStoredIds(RECENT_TEACHERS_STORAGE_KEY);
-  const currentSelectedTid = Number(localStorage.getItem("schedule:teacherId")) || null;
+  const currentSelectedTid = Number(readStoredItem("schedule:teacherId")) || null;
 
   const result: number[] = [...stored];
   if (currentSelectedTid && currentSelectedTid > 0 && !result.includes(currentSelectedTid)) {

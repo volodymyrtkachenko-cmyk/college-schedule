@@ -238,6 +238,7 @@ function makeWeekPayload(mondayIso, subjectName, weekType = "numerator") {
         {
           id: 101,
           lesson_number: 1,
+          time: "09:00-10:20",
           day_of_week: 1,
           week_type: "both",
           subject_name: subjectName,
@@ -524,3 +525,34 @@ for (const mode of ["student", "teacher"]) {
     }
   });
 }
+
+test("a direct link survives a denied localStorage getter and a failed API request", async () => {
+  const { win, EventShim, CustomEventShim } = createWindowEventBus(null, "/group/85");
+  Object.defineProperty(win, "localStorage", {
+    get() { throw new Error("Storage access denied"); },
+  });
+  const harness = createReactHookHarness();
+  const mod = loadHooksWithMockedReact({
+    window: win, navigator: {},
+    document: { visibilityState: "visible", addEventListener() {}, removeEventListener() {} },
+    Event: EventShim, CustomEvent: CustomEventShim,
+    fetch: async () => { throw new Error("offline"); },
+  }, harness.reactMock);
+  const anchor = new Date("2026-11-09T12:00:00Z");
+  const groups = [{ id: 15, name: "85" }];
+  const teachers = [{ id: 8, name: "Іванов І.І." }];
+  const week = makeWeekPayload("2026-11-09", "Фізика");
+  const render = () => harness.renderAndFlush(() => mod.useSchedule(
+    anchor, false, groups, teachers, 15, null, "student", week, week[0].date
+  ));
+  try {
+    const state = await flushAsyncAndRender(render, 3);
+    assert.equal(state.loading, false);
+    assert.equal(state.error, null);
+    assert.equal(state.week[0].lessons[0].subject_name, "Фізика");
+    assert.equal(state.completeSetup("student", 15), false);
+    assert.equal(render().isSetupComplete, false);
+  } finally {
+    harness.unmount();
+  }
+});

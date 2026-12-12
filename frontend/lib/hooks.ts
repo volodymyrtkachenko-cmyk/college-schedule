@@ -7,6 +7,7 @@ import {
   invalidateEtagCache,
   invalidateGroupStatusCache,
 } from "./api";
+import { cacheDirectoryList, readCachedDirectoryList, readStoredItem } from "./browserStorage";
 import { purgePrivateClientCaches } from "./api/authStorage";
 import {
   buildScheduleStorageKeys,
@@ -307,10 +308,10 @@ export function useSchedule(
   }, [includeCancelled, user, isDirectLink]);
 
   useEffect(() => {
-    const cachedGroupId = window.localStorage.getItem("schedule:groupId");
-    const cachedTeacherId = window.localStorage.getItem("schedule:teacherId");
-    const cachedGroups = window.localStorage.getItem("schedule:groups");
-    const cachedTeachers = window.localStorage.getItem("schedule:teachers");
+    const cachedGroupId = readStoredItem("schedule:groupId");
+    const cachedTeacherId = readStoredItem("schedule:teacherId");
+    const parsedCachedGroups = readCachedDirectoryList("schedule:groups");
+    const parsedCachedTeachers = readCachedDirectoryList("schedule:teachers");
 
     const mountPath = initialPathnameRef.current || window.location.pathname;
     const needsUrlResolution =
@@ -318,42 +319,19 @@ export function useSchedule(
       !initialTeacherId &&
       (/^\/group\/[^/]+/.test(mountPath) || /^\/teacher\/[^/]+/.test(mountPath));
 
-    let hasLocalDirectory = initialGroups.length > 0 && initialTeachers.length > 0;
-    let parsedCachedGroups: import("./api").ReferenceRecord[] = [];
-    let parsedCachedTeachers: import("./api").ReferenceRecord[] = [];
-
+    const hasLocalDirectory = (initialGroups.length > 0 || parsedCachedGroups.length > 0) &&
+      (initialTeachers.length > 0 || parsedCachedTeachers.length > 0);
     const setupDoneNow = Boolean(includeCancelled) || Boolean(user) || readStoredSetupComplete();
-    if (!setupDoneNow && !isDirectLink) {
+    if ((!setupDoneNow && !isDirectLink) || lastRenderedWeekJsonRef.current !== "") {
       setLoading(false);
     }
 
-    if (cachedGroups) {
-      try {
-        const items = JSON.parse(cachedGroups) as import("./api").ReferenceRecord[];
-        if (items.length > 0) {
-          parsedCachedGroups = items;
-          setGroups(items);
-          hasLocalDirectory = true;
-          if ((!setupDoneNow && !isDirectLink) || lastRenderedWeekJsonRef.current !== "") {
-            setLoading(false);
-          }
-        }
-      } catch {
-        window.localStorage.removeItem("schedule:groups");
-      }
+    // A stale directory may not know a new group or teacher in a shared URL.
+    if (parsedCachedGroups.length && (!initialGroupId || parsedCachedGroups.some(g => g.id === initialGroupId))) {
+      setGroups(parsedCachedGroups);
     }
-
-    if (cachedTeachers) {
-      try {
-        const rawItems = JSON.parse(cachedTeachers) as import("./api").ReferenceRecord[];
-        const items = rawItems.filter((t) => t.name && !t.name.includes("!"));
-        if (items.length > 0) {
-          parsedCachedTeachers = items;
-          setTeachers(items);
-        }
-      } catch {
-        window.localStorage.removeItem("schedule:teachers");
-      }
+    if (parsedCachedTeachers.length && (!initialTeacherId || parsedCachedTeachers.some(t => t.id === initialTeacherId))) {
+      setTeachers(parsedCachedTeachers);
     }
 
     const applyUrlOrStorageResolution = (
@@ -422,16 +400,10 @@ export function useSchedule(
             const allowed = items.filter((g: any) => (user.allowed_groups || []).includes(g.id));
             setGroups(allowed);
           } else {
-            const newGroupsJson = JSON.stringify(items);
-            const newTeachersJson = JSON.stringify(ts);
-            if (window.localStorage.getItem("schedule:groups") !== newGroupsJson) {
-              setGroups(items);
-              window.localStorage.setItem("schedule:groups", newGroupsJson);
-            }
-            if (window.localStorage.getItem("schedule:teachers") !== newTeachersJson) {
-              setTeachers(ts);
-              window.localStorage.setItem("schedule:teachers", newTeachersJson);
-            }
+            setGroups(items);
+            setTeachers(ts);
+            cacheDirectoryList("schedule:groups", items);
+            cacheDirectoryList("schedule:teachers", ts);
             if (needsUrlResolution) {
               applyUrlOrStorageResolution(items, ts, false);
             }
@@ -712,7 +684,7 @@ export function useSchedule(
 
   useEffect(() => {
     let active = true;
-    const storedStart = window.localStorage.getItem("schedule:semesterStart");
+    const storedStart = readStoredItem("schedule:semesterStart");
     const cachedSemesterStart = parseCalendarDateIso(storedStart) ? storedStart : null;
     if (cachedSemesterStart) setSemesterStart(cachedSemesterStart);
 

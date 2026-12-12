@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
+import { readStoredItem } from "./browserStorage";
 import { api, ApiError, AuthUser, AuthSupersededError } from "./api";
 
 interface AuthContextValue {
@@ -19,9 +20,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let mounted = true;
     const cachedUser = api.auth.getCachedUser();
-    const hasAdminSession =
-      typeof window !== "undefined" &&
-      (localStorage.getItem("schedule:has_admin_session") === "1" || Boolean(cachedUser));
+    const hasAdminSession = readStoredItem("schedule:has_admin_session") === "1" || Boolean(cachedUser);
     if (!hasAdminSession) {
       setLoading(false);
       return;

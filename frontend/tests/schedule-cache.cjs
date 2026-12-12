@@ -90,3 +90,27 @@ test("public seeds cannot populate authenticated or admin caches", () => {
   cache.rememberPublicWeek(auth, raw);
   assert.equal(data.has(auth.weekKey), false);
 });
+
+test("a damaged lesson or repeated date cannot override or block recovery from the server", () => {
+  const { cache, data, keys, read, params } = setup();
+  const monday = { date: params.dateKey, lessons: [] };
+  for (const broken of [[null], [{}], [{ lesson_number: 1, time: null }]]) {
+    data.set(keys.weekKey, JSON.stringify([{ ...monday, lessons: broken }]));
+    assert.equal(read(), null);
+  }
+  data.set(keys.weekKey, JSON.stringify([monday, monday]));
+  data.set("schedule:fetched_at:" + keys.weekKey, String(Date.now()));
+  assert.equal(read(), null);
+  cache.rememberPublicWeek(keys, JSON.stringify([monday]));
+  assert.equal(read().week.length, 1);
+  assert.equal(cache.isWeekFresh(keys), false);
+});
+
+test("an offline estimate keeps Wednesday on Wednesday when Monday is missing", () => {
+  const { data, keys, read } = setup();
+  data.set(keys.weekKey, JSON.stringify([{ date: "2026-12-09", lessons: [] }]));
+  const snapshot = read({ dateKey: "2026-12-14" });
+  assert.equal(snapshot.kind, "fallback");
+  assert.equal(snapshot.week[0].date, "2026-12-16");
+  assert.equal(snapshot.week[0].estimatedFrom, "2026-12-09");
+});

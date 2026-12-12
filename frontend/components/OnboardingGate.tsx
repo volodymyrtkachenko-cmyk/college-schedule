@@ -3,22 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type ReferenceRecord } from "../lib/api";
+import { cacheDirectoryList, readCachedDirectoryList } from "../lib/browserStorage";
 import { toTeacherSlug } from "../lib/slug";
 import { isScheduleRoutePath } from "../lib/useMobileNav";
 import { useOnboardingStatus } from "../lib/useOnboardingStatus";
 import { WelcomeScreen } from "./WelcomeScreen";
-
-function readCachedDirectoryList(key: string): ReferenceRecord[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
 
 export function OnboardingGate({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -52,9 +41,7 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
     if (!needsGlobalGate) return;
 
     const cachedGroups = readCachedDirectoryList("schedule:groups");
-    const cachedTeachers = readCachedDirectoryList("schedule:teachers").filter(
-      (t) => t.name && !t.name.includes("!")
-    );
+    const cachedTeachers = readCachedDirectoryList("schedule:teachers");
     if (cachedGroups.length > 0) setGroups(cachedGroups);
     if (cachedTeachers.length > 0) setTeachers(cachedTeachers);
 
@@ -74,9 +61,7 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
         if (groupsRes.status === "fulfilled" && Array.isArray(groupsRes.value)) {
           setGroups(groupsRes.value);
           if (groupsRes.value.length > 0) loadedAny = true;
-          try {
-            window.localStorage.setItem("schedule:groups", JSON.stringify(groupsRes.value));
-          } catch {}
+          cacheDirectoryList("schedule:groups", groupsRes.value);
         }
         if (teachersRes.status === "fulfilled" && Array.isArray(teachersRes.value)) {
           const filteredTeachers = teachersRes.value.filter(
@@ -84,9 +69,7 @@ export function OnboardingGate({ children }: { children: ReactNode }) {
           );
           setTeachers(filteredTeachers);
           if (filteredTeachers.length > 0) loadedAny = true;
-          try {
-            window.localStorage.setItem("schedule:teachers", JSON.stringify(teachersRes.value));
-          } catch {}
+          cacheDirectoryList("schedule:teachers", filteredTeachers);
         }
         if (
           !loadedAny &&
