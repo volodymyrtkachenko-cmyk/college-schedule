@@ -102,7 +102,7 @@ export function WelcomeScreen({
               </div>
               <h2 className="text-2xl sm:text-3xl [@media(max-height:520px)]:text-xl font-bold tracking-tight text-sys-text-primary">Розклад ДФКР</h2>
               <p className="text-sys-text-secondary text-sm [@media(max-height:520px)]:text-xs sm:text-base">
-                Дніпровський фаховий коледж радіоелектроніки · Оберіть свій профіль
+                Дніпровський фаховий коледж радіоелектроніки. Оберіть профіль, щоб побачити час пар, аудиторії та заміни.
               </p>
             </div>
             

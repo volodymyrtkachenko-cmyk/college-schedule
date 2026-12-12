@@ -7,19 +7,17 @@ import { fetchDirectoryForSsr, fetchScheduleWeekForSsr } from "../lib/ssrApi";
 
 export const revalidate = 300; // Revalidate directory data for SEO every 5 minutes
 
+const title = "Розклад занять ДФКР — групи та викладачі";
+const description =
+  "Розклад занять Дніпровського фахового коледжу радіоелектроніки. Оберіть групу або викладача, щоб побачити час пар, аудиторії та заміни на тиждень.";
+
 export const metadata: Metadata = {
-  title: {
-    absolute: "Розклад ДФКР",
-  },
-  description:
-    "Офіційний електронний розклад занять Дніпровського фахового коледжу радіоелектроніки (ДФКР / КРЕ). Розклад занять усіх навчальних груп, викладачів, розклад дзвінків, жива пара та Google Classroom.",
-  alternates: {
-    canonical: `${SITE_URL}/`,
-  },
+  title: { absolute: title },
+  description,
+  alternates: { canonical: SITE_URL + "/" },
   openGraph: {
-    title: "Розклад ДФКР — коледж радіоелектроніки",
-    description:
-      "Офіційний електронний розклад занять Дніпровського фахового коледжу радіоелектроніки (ДФКР / КРЕ). Розклад усіх навчальних груп, викладачів, розклад дзвінків та Google Classroom.",
+    title,
+    description,
     url: `${SITE_URL}/`,
     type: "website",
     locale: "uk_UA",
@@ -28,9 +26,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Розклад ДФКР — коледж радіоелектроніки",
-    description:
-      "Офіційний електронний розклад занять ДФКР: групи, викладачі, дзвінки та Google Classroom.",
+    title,
+    description,
     images: ["/og-image.png"],
   },
 };
