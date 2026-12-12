@@ -65,3 +65,28 @@ test("a guest cannot access an authenticated week via memory, storage or fallbac
   assert.equal(read(), null);
   assert.equal(read({ dateKey: "2026-12-14" }), null);
 });
+
+test("a public page can seed offline navigation without postponing a refresh or overwriting live data", () => {
+  const { cache, keys, read, params } = setup();
+  const initial = [{ date: params.dateKey, lessons: [], week_type: "both" }];
+  cache.rememberPublicWeek(keys, JSON.stringify(initial));
+  assert.equal(read().kind, "storage");
+  assert.equal(cache.isWeekFresh(keys), false);
+  const newer = [{ ...initial[0], is_shortened_day: true }];
+  cache.storeScheduleWeek(keys, newer, "active");
+  cache.clearWeekMemory();
+  cache.rememberPublicWeek(keys, JSON.stringify(initial));
+  assert.equal(read().week[0].is_shortened_day, true);
+});
+
+test("public seeds cannot populate authenticated or admin caches", () => {
+  const { data, cache, params } = setup();
+  const raw = JSON.stringify([{ date: params.dateKey, lessons: [] }]);
+  const all = cache.buildScheduleStorageKeys({ ...params, includeCancelled: true });
+  cache.rememberPublicWeek(all, raw);
+  assert.equal(data.has(all.weekKey), false);
+  data.set("schedule:classroom_linked_email", "example@example.org");
+  const auth = cache.buildScheduleStorageKeys(params);
+  cache.rememberPublicWeek(auth, raw);
+  assert.equal(data.has(auth.weekKey), false);
+});

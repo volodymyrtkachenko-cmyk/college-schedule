@@ -1,8 +1,7 @@
 import { SITE_URL } from "./site";
 import { toTeacherSlug } from "./slug";
 import { fetchDirectoryForSsr } from "./ssrApi";
-
-const publicPaths = ["/", "/bells", "/groups", "/teachers", "/educational-process", "/statistics", "/atlas"];
+import { publicPaths } from "./onboarding";
 
 export async function sitemapUrls(): Promise<string[]> {
   const { groups, teachers } = await fetchDirectoryForSsr(3600);

@@ -9,7 +9,6 @@ import { canAccessAdmin, useAuth } from "../lib/auth";
 import { type ReferenceRecord, type ScheduleResponse } from "../lib/api";
 import { invalidateScheduleCache, useSchedule } from "../lib/hooks";
 import { resolveScheduleSubtabFromSearch } from "../lib/navigation";
-import { buildBlurredPreviewScheduleDay, buildBlurredPreviewWeek } from "../lib/onboarding";
 import type { SubjectHubTarget, TaskDetailOpenPayload } from "../lib/schedule";
 import { OPEN_TASK_DETAIL_EVENT, resolveFullTaskDetail } from "../lib/schedule";
 import { useMobileNav } from "../lib/useMobileNav";
@@ -71,7 +70,7 @@ export interface SchedulePageClientProps {
   initialTeacherId?: number;
   initialMode?: "student" | "teacher";
   initialWeek?: ScheduleResponse[];
-  initialPreviewWeek?: ScheduleResponse[];
+  initialWeekView?: React.ReactNode;
   initialWeekStartIso?: string;
   ssrNowIso?: string;
 }
@@ -83,7 +82,7 @@ export function SchedulePageClient({
   initialTeacherId,
   initialMode,
   initialWeek = EMPTY_SCHEDULE_WEEK,
-  initialPreviewWeek = EMPTY_SCHEDULE_WEEK,
+  initialWeekView,
   initialWeekStartIso,
   ssrNowIso,
 }: SchedulePageClientProps) {
@@ -223,7 +222,7 @@ export function SchedulePageClient({
       if (sel.mobileTab !== "schedule") scheduleEl.setAttribute("inert", "");
       else scheduleEl.removeAttribute("inert");
     }
-  }, [sel.mobileTab, sel.tasksTabMounted, sel.settingsTabMounted, showMobile]);
+  }, [sel.mobileTab, sel.tasksTabMounted, sel.settingsTabMounted, showMobile, isSetupComplete]);
 
   const handleOpenTeacherPinModal = useCallback((groupName: string | null = null) => {
     setTeacherPinTargetGroup(groupName);
@@ -286,30 +285,14 @@ export function SchedulePageClient({
 
   const [onboardingHydrated, setOnboardingHydrated] = useState(false);
   useIsomorphicLayoutEffect(() => {
+    document.documentElement.removeAttribute("data-restoring-schedule");
     setOnboardingHydrated(true);
   }, []);
 
-  const showWelcome = onboardingHydrated && !isSetupComplete && !user;
-  const isPreviewContext =
-    showWelcome || (!initialGroupId && !initialTeacherId && !isSetupComplete);
-
-  const previewCandidateWeek = initialWeek.length > 0 ? initialWeek : initialPreviewWeek;
-  const blurredPreviewWeek = useMemo(
-    () => (isPreviewContext ? buildBlurredPreviewWeek(weekStartStr, previewCandidateWeek) : EMPTY_SCHEDULE_WEEK),
-    [isPreviewContext, weekStartStr, previewCandidateWeek]
-  );
-  const rawSelectedDay = isPreviewContext ? null : (sel.selectedDaySchedule ?? today);
-  const blurredPreviewDay = useMemo(
-    () =>
-      isPreviewContext || !rawSelectedDay
-        ? buildBlurredPreviewScheduleDay(sel.activeDayDate, previewCandidateWeek)
-        : rawSelectedDay,
-    [isPreviewContext, rawSelectedDay, sel.activeDayDate, previewCandidateWeek]
-  );
-  const effectiveWeek = isPreviewContext ? blurredPreviewWeek : week;
-  const effectiveDay = isPreviewContext ? blurredPreviewDay : (rawSelectedDay ?? blurredPreviewDay);
-  const effectiveLoading = !isPreviewContext && (!onboardingHydrated || loading);
-  const effectiveError = isPreviewContext ? null : error;
+  const guest = !isSetupComplete && !user;
+  const showWelcome = guest && !initialMode && !initialGroupId && !initialTeacherId;
+  const effectiveDay = sel.selectedDaySchedule;
+  const effectiveLoading = !onboardingHydrated || loading;
 
   const handleMobileTasksSynced = useCallback(
     (detectedId: number | null, _tasks?: any[], _lastSynced?: string | null, isSilent?: boolean) => {
@@ -336,14 +319,14 @@ export function SchedulePageClient({
     personalSubgroup: inferFromClassroom ? personalSubgroup : undefined,
   } as const;
   const hubTarget = mode === "student" ? groupId : teacherId;
-  const estimated = effectiveWeek.some(day => Boolean(day.estimatedFrom));
+  const estimated = week.some(day => Boolean(day.estimatedFrom));
   const dayView = sel.view === "today";
-  const toolsEnabled = !estimated && !effectiveError;
-  const hub = useMemo(() => !isPreviewContext && hubTarget ? (
+  const toolsEnabled = !estimated && !error;
+  const hub = useMemo(() => hubTarget ? (
     <StudyHub
       key={mode + hubTarget}
       day={effectiveDay}
-      week={effectiveWeek}
+      week={week}
       owner={sel.currentName || (mode === "student" ? "Моя група" : "Мій розклад")}
       target={hubTarget}
       kind={mode === "student" ? "group" : "teacher"}
@@ -357,7 +340,7 @@ export function SchedulePageClient({
       onShare={toolsEnabled ? () => setTool({ type: "share", date: dayView ? effectiveDay.date : undefined }) : undefined}
     />
   ) : null, [
-    isPreviewContext, hubTarget, mode, effectiveDay, effectiveWeek, sel.currentName,
+    hubTarget, mode, effectiveDay, week, sel.currentName,
     groups, teachers, isLinked, hasGroupTaskAccess, allTasks, initialClassroomReady,
     toolsEnabled, dayView, setGuideHubOpen,
   ]);
@@ -371,17 +354,10 @@ export function SchedulePageClient({
   }, []);
 
   const focusRequest = jumpTarget && <LessonJump target={jumpTarget} onComplete={clearJump} />;
-  const actions = useMemo(() => !isPreviewContext && (toolsEnabled ? (
+  const actions = useMemo(() => (toolsEnabled ? (
     <ScheduleActions date={dayView ? effectiveDay.date : undefined} onOpen={setTool}>{hub}</ScheduleActions>
-  ) : hub), [isPreviewContext, toolsEnabled, dayView, effectiveDay.date, hub]);
+  ) : hub), [toolsEnabled, dayView, effectiveDay.date, hub]);
   const shareDate = tool?.type === "share" ? tool.date : undefined;
-
-  const backgroundShellRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = backgroundShellRef.current as (HTMLDivElement & { inert?: boolean }) | null;
-    if (!el) return;
-    el.inert = showWelcome;
-  }, [showWelcome]);
 
   useKeyboardScheduleNav({
     view: sel.view,
@@ -409,26 +385,42 @@ export function SchedulePageClient({
     sel.selectedDaySchedule?.date === sel.todayActualIso ||
     sel.isAutoSelectedWeekendDay;
 
+  if (showWelcome) {
+    return (
+      <main id="main-content" tabIndex={-1} className="initial-profile-picker vt-main-content focus:outline-none">
+        <WelcomeScreen
+          standalone
+          groups={groups}
+          teachers={teachers}
+          initialMode={mode}
+          isLoadingDirectory={groups.length === 0 && teachers.length === 0 && loading}
+          onComplete={sel.handleCompleteWelcome}
+        />
+      </main>
+    );
+  }
+
+  if (!onboardingHydrated && initialWeekView) return initialWeekView;
+
+  const saveAsHome = guest && hubTarget && sel.currentName ? () => {
+    if (completeSetup(mode, hubTarget)) {
+      setToast("Основний розклад збережено на цьому пристрої", "success");
+    } else {
+      setToast("Браузер не зберіг вибір. Перевірте дозволи для цього сайту.", "error");
+    }
+  } : undefined;
+
   return (
     <div className="min-h-dvh bg-transparent pb-6 text-sys-text-primary md:pb-8">
-      <div
-        ref={backgroundShellRef}
-        aria-hidden={showWelcome ? "true" : undefined}
-        className={
-          isPreviewContext
-            ? "blur-[8px] opacity-60 saturate-90 pointer-events-none select-none max-h-dvh overflow-hidden"
-            : undefined
-        }
-      >
-          {!isPreviewContext && (
-            <OfflineIndicator isSlowNetwork={isSlowNetwork} isUsingFallbackCache={isUsingFallbackCache} />
-          )}
-          {!isPreviewContext && <InstallPrompt />}
+      <div>
+          <OfflineIndicator isSlowNetwork={isSlowNetwork} isUsingFallbackCache={isUsingFallbackCache} />
+          {!guest && <InstallPrompt />}
 
           {showDesktop && (
             <DesktopToolbar
+              onSaveAsHome={saveAsHome}
               mode={mode}
-              currentName={isPreviewContext ? undefined : sel.currentName}
+              currentName={sel.currentName}
               view={sel.view}
               canNavigatePrevDay={sel.canNavigatePrevDay}
               canNavigateNextDay={sel.canNavigateNextDay}
@@ -454,7 +446,7 @@ export function SchedulePageClient({
             <MobileChrome
               mode={mode}
               mobileTab={sel.mobileTab}
-              currentName={isPreviewContext ? undefined : sel.currentName}
+              currentName={sel.currentName}
               isTeacherUnlocked={isTeacherUnlocked}
               resolvedTheme={resolvedTheme}
               canNavigatePrevWeek={sel.canNavigatePrevWeek}
@@ -491,21 +483,21 @@ export function SchedulePageClient({
           )}
 
           <main id="main-content" tabIndex={-1} className="vt-main-content schedule-home focus:outline-none">
-            {estimated && !effectiveLoading && !effectiveError && (
+            {estimated && !effectiveLoading && !error && (
               <p role="status" className="mx-auto max-w-3xl p-3 text-center text-sm font-semibold text-sys-status-warnText">
                 Орієнтовний розклад з іншого тижня. Дати, заміни й час потребують перевірки.
               </p>
             )}
-            {effectiveError && <div className="mx-auto max-w-3xl p-3">{hub}</div>}
+            {error && <div className="mx-auto max-w-3xl p-3">{hub}</div>}
           {/* Mobile Main Content (< 1024px) */}
           {showMobile && (
             <div className="lg:hidden pb-bottom-nav-safe min-w-0 overflow-x-clip">
-              {!isPreviewContext && (
+              {!guest && (
                 <div className="px-3 empty:hidden pt-2">
                   <ClassroomRelinkBanner />
                 </div>
               )}
-              {!isPreviewContext && sel.returnTarget && (
+              {sel.returnTarget && (
                 <div className="m-3 flex items-center justify-between rounded-xl border border-sys-accent/30 bg-sys-accent/10 px-3 py-2 text-xs">
                   <span className="text-sys-text-secondary truncate mr-2">
                     Розклад: <strong className="text-sys-text-primary">{sel.currentName}</strong>
@@ -570,16 +562,16 @@ export function SchedulePageClient({
                         onSelectDay={sel.handleSelectDayIndex}
                         isCurrentWeek={isCurrentWeek}
                         todayIso={sel.todayActualIso}
-                        week={effectiveWeek}
+                        week={week}
                       />
                     </div>
                   )}
                   <div className="px-3 pb-3 pt-1">
                   {effectiveLoading ? (
                     <ScheduleLoadingSkeleton rows={3} />
-                  ) : effectiveError ? (
+                  ) : error ? (
                     <ScheduleErrorState
-                      error={effectiveError}
+                      error={error}
                       variant="mobile"
                       returnTarget={sel.returnTarget}
                       onRetry={() => invalidateScheduleCache()}
@@ -587,7 +579,7 @@ export function SchedulePageClient({
                     />
                   ) : sel.view === "today" ? (
                     <DayPager
-                      schedule={effectiveDay ?? blurredPreviewDay}
+                      schedule={effectiveDay}
                       todayDate={sel.todayActualIso}
                       tomorrowDate={sel.tomorrowActualIso}
                       scheduleMode={mode}
@@ -600,12 +592,12 @@ export function SchedulePageClient({
                       onJumpToTomorrow={sel.handleJumpToTomorrow}
                       daySlideDir={sel.daySlideDir}
                       shouldReduceMotion={shouldReduceMotion}
-                      isWeekend={!isPreviewContext && sel.isAutoSelectedWeekendDay}
+                      isWeekend={sel.isAutoSelectedWeekendDay}
                       isShowingTomorrow={sel.isEveningAfterLessons && isCurrentWeek}
                       actions={actions}
                       focusRequest={focusRequest}
-                      currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
-                      currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
+                      currentTeacherId={mode === "teacher" ? teacherId : null}
+                      currentTeacherName={mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                       canPrevDay={sel.canNavigatePrevDay}
                       canNextDay={sel.canNavigateNextDay}
                       minDateIso={sel.minDateIso}
@@ -618,15 +610,15 @@ export function SchedulePageClient({
                         {actions}
                       </div>
                       <ScheduleWeekGrid
-                        week={effectiveWeek}
+                        week={week}
                         todayDate={sel.todayActualIso}
                         scheduleMode={mode}
                         canEdit={false}
                         onQuickJump={sel.handleQuickJump}
                         onOpenSubjectHub={handleOpenSubjectHub}
-                        renderDayActions={date => !isPreviewContext && !estimated && <ScheduleActions date={date} onOpen={setTool} shareOnly />}
-                        currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
-                        currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
+                        renderDayActions={date => !estimated && <ScheduleActions date={date} onOpen={setTool} shareOnly />}
+                        currentTeacherId={mode === "teacher" ? teacherId : null}
+                        currentTeacherName={mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                         onSelectDay={sel.handleSelectDayFromWeek}
                         weekSlideDir={sel.weekSlideDir}
                       />
@@ -634,8 +626,7 @@ export function SchedulePageClient({
                   )}
 
                   {!effectiveLoading &&
-                    !effectiveError &&
-                    !isPreviewContext &&
+                    !error &&
                     ((mode === "student" && !groups.length) || (mode === "teacher" && !teachers.length)) && (
                       <div className="mt-4 rounded-2xl border border-dashed border-sys-border p-8 text-center text-xs text-sys-text-secondary">
                         {mode === "student" ? "Список груп поки порожній." : "Список викладачів поки порожній."}
@@ -650,8 +641,8 @@ export function SchedulePageClient({
           {/* Desktop Main Content (>= 1024px) */}
           {showDesktop && (
             <div className="hidden lg:block mx-auto max-w-[1600px] px-4 lg:px-6 py-6">
-              {!isPreviewContext && <ClassroomRelinkBanner />}
-              {!isPreviewContext && sel.returnTarget && (
+              {!guest && <ClassroomRelinkBanner />}
+              {sel.returnTarget && (
                 <div className="mb-4 flex items-center justify-between rounded-xl border border-sys-accent/30 bg-sys-accent/10 px-4 py-2.5 text-sm">
                   <span className="text-sys-text-secondary">
                     Перегляд розкладу: <strong className="text-sys-text-primary">{sel.currentName}</strong>
@@ -668,9 +659,9 @@ export function SchedulePageClient({
 
               {effectiveLoading ? (
                 <ScheduleLoadingSkeleton rows={4} />
-              ) : effectiveError ? (
+              ) : error ? (
                 <ScheduleErrorState
-                  error={effectiveError}
+                  error={error}
                   variant="desktop"
                   returnTarget={sel.returnTarget}
                   onRetry={() => invalidateScheduleCache()}
@@ -703,7 +694,7 @@ export function SchedulePageClient({
                           weekType={sel.weekType}
                           weekRange={sel.weekRange}
                           learningModeBadge={sel.headerLearningModeData}
-                          week={effectiveWeek}
+                          week={week}
                           weekDaysMini={sel.weekDaysMini}
                           selectedDayIndex={sel.selectedDayIndex}
                           todayActualIso={sel.todayActualIso}
@@ -711,7 +702,7 @@ export function SchedulePageClient({
                           onSelectDayIndex={sel.handleSelectDayIndex}
                         />
 
-                        {!isPreviewContext && sel.isAutoSelectedWeekendDay && (
+                        {sel.isAutoSelectedWeekendDay && (
                           <p className="mb-1 text-sm text-sys-text-secondary">
                             Сьогодні вихідний · показано найближчий навчальний день
                           </p>
@@ -719,9 +710,8 @@ export function SchedulePageClient({
 
                         <div className="relative w-full">
                           <ScheduleDay
-                            schedule={effectiveDay ?? blurredPreviewDay}
+                            schedule={effectiveDay}
                             isToday={
-                              !isPreviewContext &&
                               effectiveDay?.date === sel.todayActualIso &&
                               !sel.isWeekend
                             }
@@ -732,8 +722,8 @@ export function SchedulePageClient({
                             actions={!sel.isFocusEffective && actions}
                             hideDayTitle={sel.isFocusEffective}
                             focusRequest={focusRequest}
-                            currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
-                            currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
+                            currentTeacherId={mode === "teacher" ? teacherId : null}
+                            currentTeacherName={mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                             shouldReduceMotion={shouldReduceMotion}
                             animateOnMount={sel.hasMotionInteracted}
                             daySlideDir={sel.daySlideDir}
@@ -747,8 +737,8 @@ export function SchedulePageClient({
                         visible={!sel.isFocusEffective}
                         shouldReduceMotion={shouldReduceMotion}
                         mode={mode}
-                        groupId={isPreviewContext ? null : groupId}
-                        currentGroupName={!isPreviewContext && mode === "student" ? (sel.currentName ?? null) : null}
+                        groupId={groupId}
+                        currentGroupName={mode === "student" ? (sel.currentName ?? null) : null}
                         weekStartStr={weekStartStr}
                         onClassroomSynced={handleToolbarClassroomSynced}
                         currentWeekNumber={sel.currentWeekNumber}
@@ -758,12 +748,12 @@ export function SchedulePageClient({
                         selectedDayIndex={sel.selectedDayIndex}
                         todayActualIso={sel.todayActualIso}
                         desktopSidebarTab={desktopSidebarTab}
-                        hasGroupTaskAccess={!isPreviewContext && hasGroupTaskAccess}
-                        isLinked={!isPreviewContext && isLinked}
+                        hasGroupTaskAccess={hasGroupTaskAccess}
+                        isLinked={isLinked}
                         sidebarTaskGroups={sidebarTaskGroups}
                         formattedSyncTime={formattedSyncTime}
-                        allTasks={isPreviewContext ? [] : allTasks}
-                        week={effectiveWeek}
+                        allTasks={allTasks}
+                        week={week}
                         onToggleFocusMode={sel.toggleFocusMode}
                         onSelectDayIndex={sel.handleSelectDayIndex}
                         onChangeSidebarTab={setDesktopSidebarTab}
@@ -787,14 +777,14 @@ export function SchedulePageClient({
                         weekHeaderNode
                       )}
                       <ScheduleWeekGrid
-                        week={effectiveWeek}
+                        week={week}
                         todayDate={sel.todayActualIso}
                         scheduleMode={mode}
                         canEdit={false}
                         onQuickJump={sel.handleQuickJump}
                         onOpenSubjectHub={handleOpenSubjectHub}
-                        currentTeacherId={!isPreviewContext && mode === "teacher" ? teacherId : null}
-                        currentTeacherName={!isPreviewContext && mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
+                        currentTeacherId={mode === "teacher" ? teacherId : null}
+                        currentTeacherName={mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
                         onSelectDay={sel.handleSelectDayFromWeek}
                         weekSlideDir={sel.weekSlideDir}
                         animateOnMount={sel.hasMotionInteracted}
@@ -836,13 +826,13 @@ export function SchedulePageClient({
           )}
           </main>
 
-          {tool && !isPreviewContext && (
+          {tool && (
             <ScheduleToolsDialog
               tool={tool}
               audience={audience}
-              day={shareDate ? effectiveWeek.find(d => d.date === shareDate) ?? effectiveDay : effectiveDay}
+              day={shareDate ? week.find(d => d.date === shareDate) ?? effectiveDay : effectiveDay}
               context={{
-                week: effectiveWeek, mode, groupId, teacherId, groups, teachers, subgroup,
+                week, mode, groupId, teacherId, groups, teachers, subgroup,
                 weekRange: sel.weekRange, currentWeekNumber: sel.currentWeekNumber, weekType: sel.weekType,
               }}
               onSelect={(date, lesson) => {
@@ -942,14 +932,21 @@ export function SchedulePageClient({
           )}
       </div>
 
-      {showWelcome && (
-        <WelcomeScreen
-          groups={groups}
-          teachers={teachers}
-          initialMode={mode}
-          isLoadingDirectory={groups.length === 0 && teachers.length === 0 && loading}
-          onComplete={sel.handleCompleteWelcome}
-        />
+      {saveAsHome && (
+        <nav aria-label="Перегляд розкладу" className="fixed inset-x-0 bottom-0 z-30 border-t border-sys-border bg-sys-card pb-[env(safe-area-inset-bottom)] lg:hidden">
+          <div className="mx-auto flex max-w-lg items-center justify-between gap-2 px-4 py-2 text-sm font-semibold">
+            <a href={mode === "student" ? "/groups" : "/teachers"} className="inline-flex min-h-11 items-center text-sys-accent hover:underline">
+              {mode === "student" ? "Усі групи" : "Викладачі"}
+            </a>
+            <button
+              type="button"
+              onClick={saveAsHome}
+              className="min-h-11 rounded-xl bg-sys-accentSolid px-4 text-sys-onAccent transition-opacity hover:opacity-90"
+            >
+              Зробити основним
+            </button>
+          </div>
+        </nav>
       )}
     </div>
   );

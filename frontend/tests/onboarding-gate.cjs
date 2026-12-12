@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { loadTsModule } = require("./helpers/load-ts-module.cjs");
 
-test("isOnboardingExemptPath allows service routes and gates all public routes", () => {
+test("public directories and direct timetables do not require a saved profile", () => {
   const mod = loadTsModule("lib/onboarding.ts");
 
   for (const exemptPath of [
@@ -12,20 +12,25 @@ test("isOnboardingExemptPath allows service routes and gates all public routes",
     "/admin/",
     "/admin/import",
     "/~offline",
+    "/group/75?day=1",
+    "/teacher/ivanenko-o-v/",
+    "/groups#course",
+    "/teachers",
+    "/bells",
+    "/statistics",
+    "/educational-process",
+    "/atlas",
   ]) {
     assert.equal(mod.isOnboardingExemptPath(exemptPath), true, `Expected exempt: ${exemptPath}`);
   }
 
   for (const gatedPath of [
     "/",
-    "/group/75",
-    "/teacher/ivanenko-o-v",
-    "/groups",
-    "/teachers",
-    "/bells",
-    "/statistics",
-    "/educational-process",
-    "/atlas",
+    "/group/",
+    "/teacher/",
+    "/group/75/settings",
+    "/groups-other",
+    "/teachers/help",
     "/settings",
     "/admin-panel",
     "/login-help",
@@ -87,61 +92,19 @@ test("readStoredSetupComplete and writeStoredSetupComplete handle keys, admin se
   assert.doesNotThrow(() => mod.writeStoredSetupComplete(throwingStorage));
 });
 
-test("buildBlurredPreviewScheduleDay and buildBlurredPreviewWeek prefer real SSR week and fall back neutrally", () => {
-  const mod = loadTsModule("lib/onboarding.ts");
-
-  const emptyDay = mod.buildBlurredPreviewScheduleDay("2026-11-16", null);
-  assert.equal(emptyDay.date, "2026-11-16");
-  assert.equal(emptyDay.lessons.length, 4);
-  for (const lesson of emptyDay.lessons) {
-    assert.equal(lesson.teacher, "Викладач коледжу");
-    assert.ok(!String(lesson.subject).includes("75"));
-    assert.ok(!String(lesson.room).includes("75"));
-  }
-
-  const fallbackWeek = Array.from(mod.buildBlurredPreviewWeek("2026-11-16", []));
-  assert.equal(fallbackWeek.length, 5);
-  assert.deepEqual(
-    fallbackWeek.map((d) => d.date),
-    ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"]
-  );
-
-  const realWeek = [
-    {
-      date: "2026-11-16",
-      week_type: "numerator",
-      lessons: [],
-    },
-    {
-      date: "2026-11-17",
-      week_type: "numerator",
-      lessons: [
-        {
-          id: 101,
-          lesson_number: 1,
-          time: "09:00-10:20",
-          subject: "Комп'ютерні мережі",
-          subject_id: 12,
-          teacher: "Коваленко І. П.",
-          teacher_id: 5,
-          second_teacher_id: null,
-          day_of_week: 1,
-          room: "305",
-          week_type: "numerator",
-          is_relevant_this_week: true,
-        },
-      ],
-    },
-  ];
-
-  const exactPreview = mod.buildBlurredPreviewScheduleDay("2026-11-17", realWeek);
-  assert.equal(exactPreview.date, "2026-11-17");
-  assert.equal(exactPreview.lessons[0].subject, "Комп'ютерні мережі");
-
-  const reassignedPreview = mod.buildBlurredPreviewScheduleDay("2026-11-21", realWeek);
-  assert.equal(reassignedPreview.date, "2026-11-21");
-  assert.equal(reassignedPreview.lessons[0].subject, "Комп'ютерні мережі");
-
-  const reusedWeek = mod.buildBlurredPreviewWeek("2026-11-16", realWeek);
-  assert.equal(reusedWeek, realWeek);
+test("saving the current schedule is explicit, works for both modes and reports write failure", () => {
+  const { saveHomeSchedule } = loadTsModule("lib/onboarding.ts");
+  const values = new Map();
+  const store = { setItem: (key, value) => values.set(key, value) };
+  assert.equal(saveHomeSchedule("student", 0, store), false);
+  assert.equal(values.size, 0);
+  assert.equal(saveHomeSchedule("student", 15, store), true);
+  assert.equal(values.get("schedule:mode"), "student");
+  assert.equal(values.get("schedule:groupId"), "15");
+  assert.equal(values.get("schedule:setupComplete"), "1");
+  assert.equal(saveHomeSchedule("teacher", 12, store), true);
+  assert.equal(values.get("schedule:teacherId"), "12");
+  assert.equal(values.get("schedule:mode"), "teacher");
+  const denied = { setItem() { throw new Error("storage unavailable"); } };
+  assert.equal(saveHomeSchedule("student", 3, denied), false);
 });

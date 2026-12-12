@@ -238,6 +238,14 @@ export default async function GroupsDirectoryPage() {
               ))}
             </div>
           )}
+
+          <p className="text-center text-sm text-sys-text-secondary">
+            Зв’язки між групами, викладачами та предметами дивіться в{" "}
+            <TransitionLink href="/atlas" className="text-sys-accent underline underline-offset-2">
+              Атласі ДФКР
+            </TransitionLink>
+            .
+          </p>
         </div>
       </main>
     </div>

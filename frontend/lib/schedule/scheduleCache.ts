@@ -112,6 +112,20 @@ export function isWeekFresh(keys: ReturnType<typeof buildScheduleStorageKeys>) {
   }
 }
 
+// Keep the server-rendered week across navigations even when the API is offline.
+// It is a fallback, not a successful API refresh, so it must not bump fetched_at.
+export function rememberPublicWeek(keys: ReturnType<typeof buildScheduleStorageKeys>, rawJson: string) {
+  if (keys.storageTier !== ":guest" || keys.cancelSuffix) return;
+  try {
+    const store = window.localStorage;
+    if (store.getItem(keys.weekKey)) return;
+    store.setItem(keys.weekKey, rawJson);
+    pruneOldScheduleCache(keys.targetKey);
+  } catch {
+    // The in-page schedule remains usable without persistent storage.
+  }
+}
+
 export function storeScheduleWeek(
   keys: ReturnType<typeof buildScheduleStorageKeys>,
   week: ScheduleResponse[],

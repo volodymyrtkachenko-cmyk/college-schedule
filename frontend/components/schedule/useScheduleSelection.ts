@@ -133,7 +133,7 @@ interface UseScheduleSelectionParams {
   today: ScheduleResponse | null;
   week: ScheduleResponse[];
   semesterStart: string | null;
-  completeSetup: () => void;
+  completeSetup: (selectedMode: "student" | "teacher", id: number) => boolean;
   isSetupComplete?: boolean;
   isPrivilegedUser: boolean;
   setToast: (msg: string, type?: "success" | "error" | "info") => void;
@@ -258,13 +258,14 @@ export function useScheduleSelection({
   }, []);
 
   const {
-    homeTab: mobileTab,
+    homeTab,
     setHomeTab: setMobileTab,
     setOverdueCount,
     setHideTasksTab,
     setScheduleMode,
     urlSearch,
   } = useMobileNav();
+  const mobileTab = isSetupComplete ? homeTab : "schedule";
   const isFocusEffective = isFocusMode || mode === "teacher";
 
   const [tasksTabMounted, setTasksTabMounted] = useState(() => mobileTab === "tasks");
@@ -294,7 +295,7 @@ export function useScheduleSelection({
 
   const lastSyncedSearchRef = useRef<string | null>(null);
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (!isSetupComplete || typeof window === "undefined") return;
     const rawSearch = urlSearch || window.location.search.replace(/^\?/, "");
     if (lastSyncedSearchRef.current === rawSearch) return;
     lastSyncedSearchRef.current = rawSearch;
@@ -310,7 +311,7 @@ export function useScheduleSelection({
         setMobileTab(urlTab);
       }
     } catch {}
-  }, [urlSearch, toggleMode, setMobileTab]);
+  }, [urlSearch, toggleMode, setMobileTab, isSetupComplete]);
 
   const { recentGroupIds, recentTeacherIds, recordRecentGroup, recordRecentTeacher } = useRecentSelections();
 
@@ -384,10 +385,8 @@ export function useScheduleSelection({
       return;
     }
 
-    if (currentPath === targetPath) {
-      document.title = targetTitle;
-      return;
-    }
+    // Keep the more descriptive server title for an unchanged direct link.
+    if (currentPath === targetPath) return;
 
     const onGroupRoute = currentPath.startsWith("/group/");
     const onTeacherRoute = currentPath.startsWith("/teacher/");
@@ -506,9 +505,11 @@ export function useScheduleSelection({
   const handleCompleteWelcome = useCallback(
     (selectedMode: "student" | "teacher", id: number) => {
       handleSelectContextOption(selectedMode, id);
-      completeSetup();
+      if (!completeSetup(selectedMode, id)) {
+        setToast("Не вдалося зберегти вибір у браузері. Розклад доступний у цій вкладці.", "info");
+      }
     },
-    [handleSelectContextOption, completeSetup]
+    [handleSelectContextOption, completeSetup, setToast]
   );
 
   const [returnTarget, setReturnTarget] = useState<ReturnTarget | null>(null);

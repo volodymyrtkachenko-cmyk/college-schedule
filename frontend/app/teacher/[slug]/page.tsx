@@ -1,3 +1,4 @@
+import { PublicWeek } from "../../../components/schedule/PublicWeek";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { SchedulePageClient } from "../../../components/SchedulePageClient";
@@ -11,26 +12,6 @@ import {
 } from "../../../lib/ssrApi";
 
 export const revalidate = 60; // Оновлення кожну хвилину (ISR)
-
-const UKR_WEEKDAYS = [
-  "Неділя",
-  "Понеділок",
-  "Вівторок",
-  "Середа",
-  "Четвер",
-  "П'ятниця",
-  "Субота",
-];
-
-function getDayTitle(dateStr: string): string {
-  try {
-    const d = new Date(dateStr + "T00:00:00");
-    const name = UKR_WEEKDAYS[d.getDay()] || "Навчальний день";
-    return `${name} (${dateStr})`;
-  } catch {
-    return dateStr;
-  }
-}
 
 function safeDecodeSegment(raw: string): string {
   let decoded = raw || "";
@@ -218,37 +199,17 @@ export default async function TeacherSchedulePage({
         initialTeacherId={teacherId}
         initialMode="teacher"
         initialWeek={scheduleDays}
+        initialWeekView={
+          <PublicWeek
+            week={scheduleDays}
+            today={formatKyivDateIso(ssrNow)}
+            owner={teacherName}
+            teacher
+          />
+        }
         initialWeekStartIso={initialWeekStartIso}
         ssrNowIso={ssrNowIso}
       />
-
-      {scheduleDays.length > 0 && (
-        <section
-          className="sr-only"
-          aria-label={`Розклад занять викладача ${teacherName} на тиждень`}
-        >
-          <h2>Розклад занять викладача {teacherName}</h2>
-          {scheduleDays.map((day, idx) => (
-            <div key={day.date || idx}>
-              <h3>{getDayTitle(day.date)}</h3>
-              {day.lessons && day.lessons.length > 0 ? (
-                <ul>
-                  {day.lessons.map((lesson, lIdx) => (
-                    <li key={lesson.id || lIdx}>
-                      <strong>{lesson.lesson_number} пара ({lesson.time}):</strong>{" "}
-                      {lesson.subject_name || lesson.subject || "Заняття"} —{" "}
-                      група {lesson.group_name || "Група"}
-                      {lesson.room ? `, ауд. ${lesson.room}` : ""}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p>Цього дня пар за розкладом немає.</p>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
     </div>
   );
 }

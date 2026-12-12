@@ -586,6 +586,10 @@ html[data-theme="light"][data-accent="cyan"] {
     @apply rounded-2xl border border-sys-elevatedBorder bg-sys-elevated shadow-xl;
   }
 
+  html[data-restoring-schedule] .initial-profile-picker {
+    visibility: hidden;
+  }
+
   .skip-link {
     position: fixed;
     top: 0.75rem;

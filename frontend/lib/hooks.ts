@@ -12,6 +12,7 @@ import {
   buildScheduleStorageKeys,
   clearWeekMemory,
   isWeekFresh,
+  rememberPublicWeek,
   resolveCachedScheduleSnapshot,
   storeScheduleWeek,
 } from "./schedule/scheduleCache";
@@ -26,7 +27,7 @@ import { checkScheduleHasSubgroups, extractSubgroupTeacherHints } from "./format
 import {
   ONBOARDING_CHANGE_EVENT,
   readStoredSetupComplete,
-  writeStoredSetupComplete,
+  saveHomeSchedule,
 } from "./onboarding";
 import { findTeacherBySlug } from "./slug";
 
@@ -193,6 +194,8 @@ export function useSchedule(
     () => (initialWeek.length > 0 ? JSON.stringify(initialWeek) : ""),
     [initialWeek]
   );
+  // Direct links can read a public week without changing the visitor’s home schedule.
+  const isDirectLink = Boolean(initialGroupId || initialTeacherId || initialMode);
   const [isSetupComplete, setIsSetupComplete] = useState<boolean>(Boolean(includeCancelled) || Boolean(user));
   const [mode, setMode] = useState<"student" | "teacher">(initialMode ?? "student");
   const [groups, setGroups] = useState<import("./api").ReferenceRecord[]>(initialGroups);
@@ -237,9 +240,7 @@ export function useSchedule(
       setIsSetupComplete(setupDone);
 
       if (!setupDone) {
-        // Незнайомий користувач не повинен чекати мережеві таймери чи бачити групу 75:
-        // одразу знімаємо loading і залишаємо дефолтну групу порожньою до вибору в онбордингу.
-        setLoading(false);
+        if (!isDirectLink) setLoading(false);
         if (effectiveInitialGroupId) setGroupId(effectiveInitialGroupId);
         if (effectiveInitialTeacherId) setTeacherId(effectiveInitialTeacherId);
         if (effectiveInitialMode) setMode(effectiveInitialMode);
@@ -293,17 +294,17 @@ export function useSchedule(
       const savedSem = window.localStorage.getItem("schedule:semesterStart");
       if (parseCalendarDateIso(savedSem)) setSemesterStart(savedSem);
     } catch {}
-  }, [initialGroupId, initialTeacherId, initialMode, includeCancelled, user]);
+  }, [initialGroupId, initialTeacherId, initialMode, includeCancelled, user, isDirectLink]);
 
   useEffect(() => {
     const syncSetup = () => {
       const setupDone = Boolean(includeCancelled) || Boolean(user) || readStoredSetupComplete();
       setIsSetupComplete(setupDone);
-      if (!setupDone) setLoading(false);
+      if (!setupDone && !isDirectLink) setLoading(false);
     };
     window.addEventListener(ONBOARDING_CHANGE_EVENT, syncSetup);
     return () => window.removeEventListener(ONBOARDING_CHANGE_EVENT, syncSetup);
-  }, [includeCancelled, user]);
+  }, [includeCancelled, user, isDirectLink]);
 
   useEffect(() => {
     const cachedGroupId = window.localStorage.getItem("schedule:groupId");
@@ -322,7 +323,7 @@ export function useSchedule(
     let parsedCachedTeachers: import("./api").ReferenceRecord[] = [];
 
     const setupDoneNow = Boolean(includeCancelled) || Boolean(user) || readStoredSetupComplete();
-    if (!setupDoneNow) {
+    if (!setupDoneNow && !isDirectLink) {
       setLoading(false);
     }
 
@@ -333,7 +334,7 @@ export function useSchedule(
           parsedCachedGroups = items;
           setGroups(items);
           hasLocalDirectory = true;
-          if (!setupDoneNow || lastRenderedWeekJsonRef.current !== "") {
+          if ((!setupDoneNow && !isDirectLink) || lastRenderedWeekJsonRef.current !== "") {
             setLoading(false);
           }
         }
@@ -441,7 +442,7 @@ export function useSchedule(
           if (!cancelled) {
             const setupDone =
               Boolean(includeCancelled) || Boolean(user) || readStoredSetupComplete();
-            if (!setupDone || lastRenderedWeekJsonRef.current !== "") {
+            if ((!setupDone && !isDirectLink) || lastRenderedWeekJsonRef.current !== "") {
               setLoading(false);
             }
           }
@@ -468,7 +469,7 @@ export function useSchedule(
         (window as any).cancelIdleCallback(idleId);
       }
     };
-  }, [initialGroupId, initialTeacherId, initialMode, initialGroups, initialTeachers, includeCancelled, user]);
+  }, [initialGroupId, initialTeacherId, initialMode, initialGroups, initialTeachers, includeCancelled, user, isDirectLink]);
 
   const toggleMode = (newMode: "student" | "teacher") => {
     setMode(newMode);
@@ -487,11 +488,13 @@ export function useSchedule(
       } catch {}
       setGroupId(fallbackGid ?? groups[0]?.id ?? null);
     }
+    if (!isSetupComplete) return;
     try {
       window.localStorage.setItem("schedule:mode", newMode);
     } catch {}
   };
 
+  const canReadWeek = isDirectLink || isSetupComplete || includeCancelled || Boolean(user);
   const activeTargetId = mode === "student" ? groupId : teacherId;
   const currentDateKey = formatKyivDateIso(weekAnchorDate);
   const directoryReady = !activeTargetId && (mode === "student" ? groups.length > 0 : teachers.length > 0);
@@ -515,9 +518,7 @@ export function useSchedule(
   // Read the week once after commit and before paint. An interrupted render must
   // never mark its data as visible or suppress an identical network response.
   useIsomorphicLayoutEffect(() => {
-    if (!includeCancelled && !isSetupComplete && !user) {
-      return;
-    }
+    if (!canReadWeek) return;
     if (mode === "student" ? !groupId : !teacherId) {
       lastRenderedWeekJsonRef.current = "";
       setWeek([]);
@@ -584,6 +585,7 @@ export function useSchedule(
 
       setError(null);
       if (snapshot) {
+        if (snapshot.kind === "ssr") rememberPublicWeek(keys, snapshot.rawJson);
         if (lastRenderedWeekJsonRef.current !== snapshot.rawJson) {
           lastRenderedWeekJsonRef.current = snapshot.rawJson;
           if (snapshot.today) setToday(snapshot.today);
@@ -704,7 +706,7 @@ export function useSchedule(
       window.removeEventListener("online", handleVisibilityOrOnline);
     };
   }, [
-    isSetupComplete, mode, groupId, teacherId, weekAnchorDate, includeCancelled, user,
+    canReadWeek, mode, groupId, teacherId, weekAnchorDate, includeCancelled, user,
     directoryReady, cacheRequest,
   ]);
 
@@ -798,17 +800,22 @@ export function useSchedule(
   }
   const updateGroupId = (id: number | null) => {
     setGroupId(id);
-    if (id !== null) window.localStorage.setItem("schedule:groupId", id.toString());
+    if (isSetupComplete && id !== null) {
+      try { window.localStorage.setItem("schedule:groupId", String(id)); } catch {}
+    }
   };
 
   const updateTeacherId = (id: number | null) => {
     setTeacherId(id);
-    if (id !== null) window.localStorage.setItem("schedule:teacherId", id.toString());
+    if (isSetupComplete && id !== null) {
+      try { window.localStorage.setItem("schedule:teacherId", String(id)); } catch {}
+    }
   };
 
-  const completeSetup = () => {
-    writeStoredSetupComplete();
-    setIsSetupComplete(true);
+  const completeSetup = (selectedMode: "student" | "teacher", id: number) => {
+    const saved = saveHomeSchedule(selectedMode, id);
+    if (saved || !isDirectLink) setIsSetupComplete(true);
+    return saved;
   };
   const resetSetup = () => {
     try {

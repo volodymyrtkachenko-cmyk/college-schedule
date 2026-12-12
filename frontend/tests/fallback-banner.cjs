@@ -476,3 +476,51 @@ test("aborted week request when switching weeks rapidly never leaves isUsingFall
 
   harness.unmount();
 });
+
+for (const mode of ["student", "teacher"]) {
+  test(`a shared ${mode} link opens the public week without setting up a profile`, async () => {
+    const localStorage = createMemoryStorage();
+    const isGroup = mode === "student";
+    const { win, EventShim, CustomEventShim } = createWindowEventBus(
+      localStorage, isGroup ? "/group/85" : "/teacher/ivanov-i-i"
+    );
+    const harness = createReactHookHarness();
+    const requested = [];
+    const mod = loadHooksWithMockedReact({
+      window: win, localStorage, navigator: {},
+      document: { visibilityState: "visible", addEventListener() {}, removeEventListener() {} },
+      Event: EventShim, CustomEvent: CustomEventShim,
+      fetch: async url => {
+        if (String(url).includes("/api/schedule/week")) {
+          requested.push(String(url));
+          return { ok: false, status: 503, headers: new Headers(), json: async () => ({}) };
+        }
+        return { ok: true, status: 200, headers: new Headers(), json: async () => [] };
+      },
+    }, harness.reactMock);
+    const date = "2026-11-09";
+    const anchor = new Date(date + "T10:00:00Z");
+    const groups = [{ id: 15, name: "85" }];
+    const teachers = [{ id: 8, name: "Іванов І.І." }];
+    const week = makeWeekPayload(date, "Фізика");
+    const render = () => harness.renderAndFlush(() => mod.useSchedule(
+      anchor, false, groups, teachers, isGroup ? 15 : null, isGroup ? null : 8, mode, week, date
+    ));
+    try {
+      const state = await flushAsyncAndRender(render, 3);
+      assert.equal(state.loading, false);
+      assert.equal(state.error, null);
+      assert.equal(state.week[0].lessons[0].subject_name, "Фізика");
+      assert.equal(state.isSetupComplete, false);
+      assert.ok(requested.some(url => url.includes(isGroup ? "group_id=15" : "teacher_id=8")));
+      for (const key of ["setupComplete", "mode", "groupId", "teacherId"]) {
+        assert.equal(localStorage.getItem("schedule:" + key), null);
+      }
+      assert.equal(state.completeSetup(mode, isGroup ? 15 : 8), true);
+      assert.equal(localStorage.getItem("schedule:mode"), mode);
+      assert.equal(localStorage.getItem("schedule:setupComplete"), "1");
+    } finally {
+      harness.unmount();
+    }
+  });
+}

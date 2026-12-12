@@ -17,6 +17,7 @@ const TeacherOnboardingModal = dynamic(
 );
 
 interface WelcomeScreenProps {
+  standalone?: boolean;
   groups: ReferenceRecord[];
   teachers: ReferenceRecord[];
   initialMode: "student" | "teacher";
@@ -27,6 +28,7 @@ interface WelcomeScreenProps {
 }
 
 export function WelcomeScreen({
+  standalone = false,
   groups,
   teachers,
   initialMode,
@@ -81,12 +83,13 @@ export function WelcomeScreen({
     }
   };
 
+  const Title = standalone ? "h1" : "h2";
   return (
     <div
-      role="dialog"
-      aria-modal="true"
+      role={standalone ? undefined : "dialog"}
+      aria-modal={standalone ? undefined : true}
       aria-label="Початкове налаштування розкладу"
-      className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-sys-bg/70 backdrop-blur-md pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:p-6"
+      className={`${standalone ? "grid min-h-dvh bg-sys-bg text-sys-text-primary" : "fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-sys-bg/70 backdrop-blur-md"} pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:p-6`}
     >
       <div className="fixed inset-0 bg-gradient-to-b from-sys-accent/5 to-transparent pointer-events-none" />
       <div className="mx-auto flex min-h-full w-full max-w-md items-start justify-center relative z-10">
@@ -100,13 +103,13 @@ export function WelcomeScreen({
               <div className="mx-auto w-14 h-14 sm:w-16 sm:h-16 [@media(max-height:520px)]:w-11 [@media(max-height:520px)]:h-11 rounded-2xl bg-sys-card border border-sys-border flex items-center justify-center mb-3 sm:mb-5 [@media(max-height:520px)]:mb-2 shadow-lg shadow-sys-bg">
                 <svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-sys-accent [@media(max-height:520px)]:w-5 [@media(max-height:520px)]:h-5"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path></svg>
               </div>
-              <h2 className="text-2xl sm:text-3xl [@media(max-height:520px)]:text-xl font-bold tracking-tight text-sys-text-primary">Розклад ДФКР</h2>
+              <Title className="text-2xl sm:text-3xl [@media(max-height:520px)]:text-xl font-bold tracking-tight text-sys-text-primary">Розклад ДФКР</Title>
               <p className="text-sys-text-secondary text-sm [@media(max-height:520px)]:text-xs sm:text-base">
-                Дніпровський фаховий коледж радіоелектроніки. Оберіть профіль, щоб побачити час пар, аудиторії та заміни.
+                Розклад занять Дніпровського фахового коледжу радіоелектроніки. Час пар, аудиторії та заміни на тиждень.
               </p>
             </div>
             
-            <div className="grid grid-cols-1 [@media(max-height:520px)_and_(min-width:480px)]:grid-cols-2 gap-3 sm:gap-4 [@media(max-height:520px)]:gap-2.5">
+            <div className="requires-js grid grid-cols-1 [@media(max-height:520px)_and_(min-width:480px)]:grid-cols-2 gap-3 sm:gap-4 [@media(max-height:520px)]:gap-2.5">
               <button 
                 type="button"
                 onClick={() => { setMode("student"); setDirection(1); setStep(2); }}
@@ -135,6 +138,16 @@ export function WelcomeScreen({
                 </div>
               </button>
             </div>
+            {standalone && (
+              <nav aria-label="Переглянути без налаштування" className="border-t border-sys-border pt-4 text-center">
+                <p className="text-sm text-sys-text-secondary">Переглянути без налаштування</p>
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-x-5 text-sm font-semibold text-sys-accent">
+                  <a className="inline-flex min-h-11 items-center hover:underline" href="/groups">Групи</a>
+                  <a className="inline-flex min-h-11 items-center hover:underline" href="/teachers">Викладачі</a>
+                  <a className="inline-flex min-h-11 items-center hover:underline" href="/bells">Дзвінки</a>
+                </div>
+              </nav>
+            )}
         </div>
       ) : (
         <div

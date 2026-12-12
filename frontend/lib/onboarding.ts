@@ -1,56 +1,20 @@
-import { addDaysToCalendarIso } from "./calendarDate";
-import type { Lesson, ScheduleResponse } from "./api/types";
-
 export const SETUP_COMPLETE_STORAGE_KEY = "schedule:setupComplete";
 export const ADMIN_SESSION_STORAGE_KEY = "schedule:has_admin_session";
 export const ONBOARDING_CHANGE_EVENT = "college-schedule:onboarding-change";
 
 const EXEMPT_ROUTE_PREFIXES = ["/admin", "/login", "/~offline"] as const;
 
-const PREVIEW_LESSONS_BLUEPRINT: Array<{
-  lesson_number: number;
-  time: string;
-  subject: string;
-  room: string;
-  is_online?: boolean;
-}> = [
-  {
-    lesson_number: 1,
-    time: "09:00-10:20",
-    subject: "Вища математика",
-    room: "ауд. 204",
-  },
-  {
-    lesson_number: 2,
-    time: "10:40-12:00",
-    subject: "Іноземна мова",
-    room: "ауд. 308",
-    is_online: true,
-  },
-  {
-    lesson_number: 3,
-    time: "12:30-13:50",
-    subject: "Алгоритми та структури даних",
-    room: "ауд. 115",
-  },
-  {
-    lesson_number: 4,
-    time: "14:00-15:20",
-    subject: "Комп'ютерна схемотехніка",
-    room: "ауд. 212",
-  },
+// These routes are useful without a saved profile, including when opened from search.
+export const publicPaths = [
+  "/", "/bells", "/groups", "/teachers", "/educational-process", "/statistics", "/atlas",
 ];
 
-/**
- * Повертає true для службових маршрутів, які мають залишатися доступними
- * без проходження студентського/викладацького онбордингу.
- */
 export function isOnboardingExemptPath(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
-  const normalized = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
-  return EXEMPT_ROUTE_PREFIXES.some(
-    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`)
-  );
+  const path = pathname.split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+  return (path !== "/" && publicPaths.includes(path)) ||
+    /^\/(group|teacher)\/[^/]+$/.test(path) ||
+    EXEMPT_ROUTE_PREFIXES.some(prefix => path === prefix || path.startsWith(prefix + "/"));
 }
 
 export function readStoredSetupComplete(storage?: Pick<Storage, "getItem"> | null): boolean {
@@ -66,75 +30,33 @@ export function readStoredSetupComplete(storage?: Pick<Storage, "getItem"> | nul
   }
 }
 
-export function writeStoredSetupComplete(storage?: Pick<Storage, "setItem"> | null): void {
+export function writeStoredSetupComplete(storage?: Pick<Storage, "setItem"> | null): boolean {
   try {
     const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
-    store?.setItem(SETUP_COMPLETE_STORAGE_KEY, "1");
-  } catch {}
+    if (!store) return false;
+    store.setItem(SETUP_COMPLETE_STORAGE_KEY, "1");
+  } catch {
+    return false;
+  }
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(ONBOARDING_CHANGE_EVENT));
   }
+  return true;
 }
 
-function makeStaticPreviewDay(dateIso: string): ScheduleResponse {
-  const lessons: Lesson[] = PREVIEW_LESSONS_BLUEPRINT.map((item, idx) => ({
-    id: -(idx + 1),
-    lesson_number: item.lesson_number,
-    time: item.time,
-    subject: item.subject,
-    subject_id: -(idx + 1),
-    subject_name: item.subject,
-    teacher: "Викладач коледжу",
-    teacher_id: null,
-    second_teacher_id: null,
-    teacher_name: "Викладач коледжу",
-    day_of_week: 0,
-    room: item.room,
-    week_type: "both",
-    is_relevant_this_week: true,
-    note: null,
-    is_online: item.is_online,
-  }));
-
-  return {
-    date: dateIso,
-    week_type: "numerator",
-    lessons,
-  };
-}
-
-/**
- * Формує день для заблюреного фонового прев'ю за екраном привітання:
- * пріоритет — реальний день із SSR-розкладу, далі — найближчий навчальний день
- * із SSR, або нейтральний демонстраційний розклад, якщо API/мережа недоступні.
- */
-export function buildBlurredPreviewScheduleDay(
-  dateIso: string,
-  candidateWeek?: ScheduleResponse[] | null
-): ScheduleResponse {
-  if (Array.isArray(candidateWeek) && candidateWeek.length > 0) {
-    const exactMatch = candidateWeek.find((d) => d.date === dateIso && d.lessons?.length > 0);
-    if (exactMatch) return exactMatch;
-
-    const firstPopulated = candidateWeek.find((d) => d.lessons && d.lessons.length > 0);
-    if (firstPopulated) {
-      return {
-        ...firstPopulated,
-        date: dateIso,
-      };
-    }
+/** Store the choice before signalling readiness to the rest of the app. */
+export function saveHomeSchedule(
+  mode: "student" | "teacher",
+  id: number,
+  storage?: Pick<Storage, "setItem">
+): boolean {
+  if (!Number.isSafeInteger(id) || id <= 0) return false;
+  try {
+    const store = storage ?? window.localStorage;
+    store.setItem(mode === "student" ? "schedule:groupId" : "schedule:teacherId", String(id));
+    store.setItem("schedule:mode", mode);
+    return writeStoredSetupComplete(store);
+  } catch {
+    return false;
   }
-  return makeStaticPreviewDay(dateIso);
-}
-
-export function buildBlurredPreviewWeek(
-  weekStartIso: string,
-  candidateWeek?: ScheduleResponse[] | null
-): ScheduleResponse[] {
-  if (Array.isArray(candidateWeek) && candidateWeek.some((d) => d.lessons && d.lessons.length > 0)) {
-    return candidateWeek;
-  }
-  return [0, 1, 2, 3, 4].map((offset) =>
-    makeStaticPreviewDay(addDaysToCalendarIso(weekStartIso, offset))
-  );
 }

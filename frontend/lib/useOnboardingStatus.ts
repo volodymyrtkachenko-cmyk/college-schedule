@@ -56,7 +56,7 @@ export function useOnboardingStatus() {
     setHasStoredSetup(true);
   }, []);
 
-  const isOnboarded = isExempt || Boolean(user) || hasStoredSetup;
+  const isOnboarded = Boolean(user) || hasStoredSetup;
 
   return {
     isMounted,

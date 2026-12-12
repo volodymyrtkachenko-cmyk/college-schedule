@@ -241,6 +241,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             __html: `
               try {
                 var root = document.documentElement;
+                // A returning visitor should never see the profile picker flash before hydration.
+                if (location.pathname === '/' && localStorage.getItem('schedule:setupComplete') === '1') {
+                  root.setAttribute('data-restoring-schedule', '');
+                  setTimeout(function() { root.removeAttribute('data-restoring-schedule'); }, 1500);
+                }
                 var stored = localStorage.getItem('college_theme');
                 var mql = window.matchMedia('(prefers-color-scheme: dark)');
                 var theme = (stored === 'light' || stored === 'dark') ? stored : (mql.matches ? 'dark' : 'light');
@@ -305,27 +310,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           Перейти до розкладу
         </a>
         <noscript>
-          <div style={{ padding: "24px", maxWidth: "800px", margin: "0 auto", fontFamily: "system-ui, sans-serif" }}>
-            <h1>Розклад занять Дніпровського фахового коледжу радіоелектроніки (ДФКР)</h1>
-            <p>Актуальний розклад занять для студентів та викладачів коледжу.</p>
-            <h2>Розклад дзвінків</h2>
-            <ul>
-              <li><strong>1 пара:</strong> 09:00 – 10:20 (перерва 20 хв)</li>
-              <li><strong>2 пара:</strong> 10:40 – 12:00 (перерва 30 хв)</li>
-              <li><strong>3 пара:</strong> 12:30 – 13:50 (перерва 10 хв)</li>
-              <li><strong>4 пара:</strong> 14:00 – 15:20</li>
-            </ul>
-            <h2>Розділи застосунку</h2>
-            <ul>
-              <li><a href="/">Розклад занять на сьогодні та тиждень</a></li>
-              <li><a href="/bells">Розклад дзвінків (стандартні та скорочені дні)</a></li>
-              <li><a href="/educational-process">Графік освітнього процесу</a></li>
-              <li><a href="/statistics">Статистика занять та навантаження</a></li>
-              <li><a href="/settings">Налаштування розкладу</a></li>
-              <li><a href="https://kre.dp.ua/" target="_blank" rel="noopener noreferrer">Офіційний сайт ДФКР</a></li>
-            </ul>
-            <p>Для повноцінної роботи PWA-застосунку, відстеження живої пари та синхронізації Classroom, будь ласка, увімкніть JavaScript у браузері.</p>
-          </div>
+          <style>{`.requires-js { display: none !important; }`}</style>
         </noscript>
         <ThemeProvider>
           <MotionConfigProvider>

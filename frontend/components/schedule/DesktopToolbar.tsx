@@ -47,6 +47,7 @@ interface DesktopToolbarProps {
   isTodaySelected: boolean;
   isTeacherUnlocked: boolean;
   resolvedTheme: "light" | "dark";
+  onSaveAsHome?: () => void;
   onOpenContextModal: () => void;
   onPrevPeriod: () => void;
   onNextPeriod: () => void;
@@ -70,6 +71,7 @@ export function DesktopToolbar({
   isTodaySelected,
   isTeacherUnlocked,
   resolvedTheme,
+  onSaveAsHome,
   onOpenContextModal,
   onPrevPeriod,
   onNextPeriod,
@@ -195,6 +197,20 @@ export function DesktopToolbar({
             </span>
             <ChevronDownIcon className="h-3.5 w-3.5 text-sys-text-muted ml-auto shrink-0" />
           </button>
+          {onSaveAsHome && (
+            <button
+              type="button"
+              aria-label="Зробити основним"
+              title="Зробити основним на цьому пристрої"
+              onClick={onSaveAsHome}
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-sys-border px-2.5 text-xs font-semibold text-sys-accent transition-colors hover:bg-sys-bg"
+            >
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round">
+                <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z" />
+              </svg>
+              <span className="hidden 2xl:inline">Зробити основним</span>
+            </button>
+          )}
         </div>
 
         {/* Center Zone: Unified Period Navigator + View Switcher */}
