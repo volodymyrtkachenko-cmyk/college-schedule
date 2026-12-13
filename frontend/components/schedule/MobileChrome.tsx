@@ -114,6 +114,7 @@ export function MobileChrome({
               <button
                 type="button"
                 disabled={!canNavigatePrevWeek}
+                data-week-offset={-1}
                 onClick={() => onShiftWeekPreservingDay(-1)}
                 aria-label="Попередній тиждень"
                 className="relative after:absolute after:-inset-y-2 after:inset-x-0 after:content-[''] flex h-7 w-7 min-[400px]:w-8 sm:h-8 sm:w-10 items-center justify-center rounded-lg text-sys-text-secondary hover:text-sys-text-primary hover:bg-sys-bg active:scale-90 transition-colors duration-fast ease-smooth shrink-0 disabled:opacity-30 disabled:pointer-events-none"
@@ -144,6 +145,7 @@ export function MobileChrome({
               <button
                 type="button"
                 disabled={!canNavigateNextWeek}
+                data-week-offset={1}
                 onClick={() => onShiftWeekPreservingDay(1)}
                 aria-label="Наступний тиждень"
                 className="relative after:absolute after:-inset-y-2 after:inset-x-0 after:content-[''] flex h-7 w-7 min-[400px]:w-8 sm:h-8 sm:w-10 items-center justify-center rounded-lg text-sys-text-secondary hover:text-sys-text-primary hover:bg-sys-bg active:scale-90 transition-colors duration-fast ease-smooth shrink-0 disabled:opacity-30 disabled:pointer-events-none"

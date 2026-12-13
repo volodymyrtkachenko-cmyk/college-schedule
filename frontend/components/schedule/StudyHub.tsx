@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import type { ReferenceRecord, ScheduleResponse } from "../../lib/api";
 import type { FullTaskItem } from "../TaskCardItem";
@@ -9,6 +9,7 @@ import { pendingDeadlines, readPlan, type PlanItem } from "../../lib/schedule/st
 import { canNotify, readAlerts, refreshDeadlines } from "../../lib/schedule/deviceAlerts";
 import { BellIcon, BuildingIcon, ClipboardListIcon, UsersIcon, ChevronRightIcon, LightbulbIcon, CloseIcon, ShareUploadIcon } from "../ui/Icons";
 import { AppDialog } from "../ui/AppDialog";
+import { useWeekChanges } from "./WeekChanges";
 import { DayTimeline } from "./DayTimeline";
 import { useToast } from "../ToastProvider";
 
@@ -57,6 +58,8 @@ interface HubActions {
 const menuItem = "flex w-full items-center gap-3 px-3 min-h-12 rounded-xl text-sm font-medium hover:bg-sys-bg transition-colors";
 
 export function StudyHub({ onGuide, onShare, onJump, ...props }: HubContext & HubActions) {
+  const history = useWeekChanges();
+  const changesDescription = useId();
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<typeof tools[number]["id"] | null>(null);
   const { showToast } = useToast();
@@ -100,13 +103,18 @@ export function StudyHub({ onGuide, onShare, onJump, ...props }: HubContext & Hu
 
   return (
     <>
-      <button type="button" aria-label="Дії з розкладом" aria-haspopup="dialog" title="Дії з розкладом"
+      <button type="button" aria-label="Дії з розкладом" aria-describedby={history.changes.length ? changesDescription : undefined} aria-haspopup="dialog" title={history.changes.length ? "Є зміни в розкладі" : "Дії з розкладом"}
         onClick={() => setOpen(true)}
         className="relative inline-flex items-center justify-center size-11 rounded-xl text-sys-text-secondary hover:bg-sys-accent/10 hover:text-sys-accent">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
         </svg>
-        {count > 0 && <span aria-hidden className="absolute right-1.5 top-2 size-1.5 rounded-full bg-sys-accent" />}
+        {history.changes.length > 0 && (
+          <span id={changesDescription} className="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-sys-accentSolid px-1 text-[10px] font-bold leading-4 text-sys-onAccent">
+            <span className="sr-only">Змін у розкладі · </span>{history.changes.length}
+          </span>
+        )}
+        {!history.changes.length && count > 0 && <span aria-hidden className="absolute right-1.5 top-2 size-1.5 rounded-full bg-sys-accent" />}
       </button>
       {open && (
         <AppDialog isOpen onClose={() => setOpen(false)} variant="sheet" labelledBy="actions-title" maxWidth="25rem">
@@ -118,6 +126,13 @@ export function StudyHub({ onGuide, onShare, onJump, ...props }: HubContext & Hu
               </button>
             </div>
             <div className="px-3 pb-3">
+              {history.changes.length > 0 && (
+                <button type="button" className={menuItem} onClick={() => { setOpen(false); history.open(); }}>
+                  <span className="size-2 rounded-full bg-sys-accent" aria-hidden="true" />
+                  Що змінилося · {history.changes.length}
+                  <ChevronRightIcon className="ml-auto size-4 text-sys-text-muted" />
+                </button>
+              )}
               {onJump && <DayTimeline day={day} onJump={key => { setOpen(false); onJump(key); }} />}
               {onShare && (
                 <button type="button" className={menuItem} aria-label="Поділитися або додати в календар"

@@ -124,30 +124,6 @@ export function ScheduleWeekGrid({
   const canMoveTo = (lesson: Lesson, date: string, lessonNumber: number) =>
     canMoveLesson(lesson, date, lessonNumber, week, availabilityWeek);
 
-  const weekFirstDate = week[0]?.date ?? "";
-  const [weekMotionTrack, setWeekMotionTrack] = useState<{
-    firstDate: string;
-    weekRef: ScheduleResponse[];
-    revalidated: boolean;
-  }>(() => ({
-    firstDate: weekFirstDate,
-    weekRef: week,
-    revalidated: false,
-  }));
-  if (weekFirstDate !== weekMotionTrack.firstDate) {
-    setWeekMotionTrack({
-      firstDate: weekFirstDate,
-      weekRef: week,
-      revalidated: false,
-    });
-  } else if (week !== weekMotionTrack.weekRef && !weekMotionTrack.revalidated) {
-    setWeekMotionTrack({
-      firstDate: weekFirstDate,
-      weekRef: week,
-      revalidated: true,
-    });
-  }
-
   const [clientTodayIso, setClientTodayIso] = useState<string>(() => todayDate ?? "");
   useIsomorphicLayoutEffect(() => {
     setClientTodayIso(todayDate ?? KYIV_DATE_FMT.format(getSyncedNow()));
@@ -293,25 +269,6 @@ export function ScheduleWeekGrid({
     }
   };
 
-  const shouldCascadeCells = desktopMotion && animateOnMount && !weekMotionTrack.revalidated;
-  const getCellMotionStyle = (col: number, row: number, isHeader = false): React.CSSProperties => {
-    if (!shouldCascadeCells) return {};
-    const colStep = weekSlideDir < 0 ? 4 - col : col;
-    const offsetX =
-      weekSlideDir !== 0
-        ? weekSlideDir > 0
-          ? 28 + col * 8
-          : -(28 + (4 - col) * 8)
-        : (col - 2) * 10;
-    const offsetY = isHeader ? -10 : weekSlideDir === 0 ? 18 : 8;
-    return {
-      "--col-step": colStep,
-      "--row-step": Math.min(row, 6),
-      "--cell-x": `${offsetX}px`,
-      "--cell-y": `${offsetY}px`,
-    } as React.CSSProperties;
-  };
-
   const desktopGridBody = (
     <>
       {/* Row 0: Column Headers */}
@@ -319,8 +276,6 @@ export function ScheduleWeekGrid({
         const isToday = day.date === kyivTodayIso;
         const isPast = day.date < kyivTodayIso;
         const headerCardClassName = `relative flex flex-col justify-center min-h-[64px] h-full px-3.5 py-2.5 rounded-2xl border transition-[border-color,background-color] duration-fast ease-smooth ${
-          shouldCascadeCells ? "desktop-week-cell-enter" : ""
-        } ${
           onSelectDay ? "cursor-pointer hover:border-sys-accent/60" : ""
         } ${
           isToday
@@ -388,7 +343,7 @@ export function ScheduleWeekGrid({
                   onSelectDay?.(day.date, dIdx);
                 }
               }}
-              style={getCellMotionStyle(dIdx, 0, true)}
+
               className={headerCardClassName}
             >
               {headerCardInner}
@@ -421,8 +376,8 @@ export function ScheduleWeekGrid({
                   }`}
                 >
                   <div
-                    style={getCellMotionStyle(dIdx, 1)}
-                    className={`flex flex-col h-full ${shouldCascadeCells ? "desktop-week-cell-enter" : ""}`}
+
+                    className="flex flex-col h-full"
                   >
                     <CompactSchedulePeriodCard
                       period={day.period_info}
@@ -474,16 +429,7 @@ export function ScheduleWeekGrid({
                 isPast && !isToday ? "opacity-80 hover:opacity-100" : ""
               }`}
             >
-              {shouldCascadeCells && (lessonsForSlot.length > 0 || isWindow) ? (
-                <div
-                  style={getCellMotionStyle(dIdx, numIdx + 1)}
-                  className="desktop-week-cell-enter flex flex-col h-full"
-                >
-                  {slotInner}
-                </div>
-              ) : (
-                slotInner
-              )}
+              {slotInner}
             </div>
           );
         })
@@ -498,8 +444,8 @@ export function ScheduleWeekGrid({
           className="py-2 px-3 text-center text-xs font-medium transition-opacity border-t border-sys-border/40 mt-1 text-sys-text-secondary"
         >
           <span
-            style={getCellMotionStyle(dIdx, allLessonNumbers.length + 1)}
-            className={`inline-block ${shouldCascadeCells ? "desktop-week-cell-enter" : ""}`}
+
+            className="inline-block"
           >
             {summaryText}
           </span>

@@ -16,13 +16,7 @@ import {
   formatKyivDateIso,
   getMondayOf,
 } from "../../lib/date";
-import {
-  AdminUndoAction,
-  isAdminUndoShortcut,
-  popUndoAction,
-  pushUndoAction,
-  reverseBatchMoveItems,
-} from "../../lib/admin/scheduleUndo";
+import { useScheduleUndo } from "./useScheduleUndo";
 import { formatFullWeekRange } from "../../lib/format";
 import { SearchableSelect } from "../SearchableSelect";
 import { useToast } from "../ToastProvider";
@@ -106,7 +100,7 @@ export function AdminScheduleEditor() {
   const [availabilityWeek, setAvailabilityWeek] = useState<Awaited<ReturnType<typeof api.week>> | null>(null);
   const [availabilityError, setAvailabilityError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-  const [editor, setEditor] = useState<{ lesson?: Lesson; date: string } | null>(null);
+  const [editor, setEditor] = useState<{ lesson?: Lesson; date: string; lessonNumber?: number } | null>(null);
 
   // Unified Buffer State (persists across week changes in sessionStorage)
   const [buffer, setBufferState] = useState<ScheduleBuffer>(() => {
@@ -221,8 +215,13 @@ export function AdminScheduleEditor() {
 
   // Очищуємо кеш доступності при зміні тижня
   useEffect(() => {
-    setAvailabilityWeek(null);
-    setAvailabilityError(null);
+    const resetAvailability = () => {
+      setAvailabilityWeek(null);
+      setAvailabilityError(null);
+    };
+    resetAvailability();
+    window.addEventListener("schedule:refresh", resetAvailability);
+    return () => window.removeEventListener("schedule:refresh", resetAvailability);
   }, [weekAnchorDate]);
 
   // Завантажуємо розклад усього коледжу коли адмін почав дію з буфером, обміном чи редагуванням
@@ -259,233 +258,43 @@ export function AdminScheduleEditor() {
   const resetWeek = () => setWeekAnchorDate(getMondayOf(new Date()));
   const LESSON_TIMES: Record<number, string> = { 1: "09:00–10:20", 2: "10:40–12:00", 3: "12:30–13:50", 4: "14:00–15:20" };
 
-  const [undoStack, setUndoStack] = useState<AdminUndoAction[]>([]);
-  const [undoing, setUndoing] = useState(false);
-  const undoStackRef = useRef<AdminUndoAction[]>([]);
-  undoStackRef.current = undoStack;
-  const undoInFlightRef = useRef(false);
-
-  const recordUndo = useCallback((action: AdminUndoAction) => {
-    setUndoStack((prev) => pushUndoAction(prev, action));
-  }, []);
-
-  const refreshCurrentWeek = useCallback(async () => {
-    const refreshed = await (mode === "student" && groupId
-      ? api.week(groupId, undefined, weekAnchorDate, true)
-      : mode === "teacher" && teacherId
-      ? api.week(undefined, teacherId, weekAnchorDate, true)
-      : null);
-    if (refreshed) setWeek(refreshed);
-  }, [mode, groupId, teacherId, weekAnchorDate, setWeek]);
-
-  const handleUndo = useCallback(async () => {
-    if (undoInFlightRef.current) return;
-    const { action, rest } = popUndoAction(undoStackRef.current);
-    if (!action) return;
-
-    undoInFlightRef.current = true;
-    setUndoing(true);
-    try {
-      switch (action.kind) {
-        case "cancel":
-          await api.dated.restore({
-            group_id: action.groupId,
-            date: action.date,
-            lesson_number: action.lessonNumber,
-          });
-          break;
-        case "restore":
-          await api.dated.cancel({
-            group_id: action.groupId,
-            date: action.date,
-            lesson_number: action.lessonNumber,
-          });
-          break;
-        case "move":
-          await api.dated.move({
-            source_group_id: action.targetGroupId,
-            source_date: action.targetDate,
-            source_lesson_number: action.targetLessonNumber,
-            target_group_id: action.sourceGroupId,
-            target_date: action.sourceDate,
-            target_lesson_number: action.sourceLessonNumber,
-          });
-          break;
-        case "move_event":
-          await api.events.update(action.eventId, {
-            event_date: action.prevDate,
-            lesson_number: action.prevLessonNumber,
-            start_time: action.prevStartTime,
-          });
-          break;
-        case "swap":
-          await api.dated.swap({
-            first_group_id: action.firstGroupId,
-            first_date: action.firstDate,
-            first_lesson_number: action.firstLessonNumber,
-            second_group_id: action.secondGroupId,
-            second_date: action.secondDate,
-            second_lesson_number: action.secondLessonNumber,
-          });
-          break;
-        case "remove_replacement":
-          await api.dated.removeReplacement({
-            group_id: action.groupId,
-            date: action.date,
-            lesson_number: action.lessonNumber,
-          });
-          break;
-        case "restore_replacement":
-          await api.dated.replace({
-            group_id: action.groupId,
-            date: action.date,
-            lesson_number: action.lessonNumber,
-            subject_id: action.subjectId,
-            teacher_id: action.teacherId,
-            second_teacher_id: action.secondTeacherId,
-            room: action.room,
-          });
-          break;
-        case "batch_move":
-          await api.dated.batch({
-            action: "move",
-            items: reverseBatchMoveItems(action.items),
-            skip_conflicts: true,
-          });
-          break;
-        case "toggle_shortened_day": {
-          const session = await api.auth.ensureAuthenticated();
-          await api.settings.shortenedDays.toggle(action.date, session.access_token);
-          break;
-        }
-      }
-      setUndoStack(rest);
-      invalidateScheduleCache();
-      await refreshCurrentWeek();
-      setToast(`Скасовано: ${action.label}`, "success");
-    } catch (err: any) {
-      setToast(err?.message || "Не вдалося скасувати останню дію.", "error");
-    } finally {
-      undoInFlightRef.current = false;
-      setUndoing(false);
-    }
-  }, [refreshCurrentWeek, setToast]);
-
   const hasOpenModal = Boolean(editor || curatorModalOpen || printModalOpen || eventsModalOpen || editingEvent);
 
-  useEffect(() => {
-    const onUndoKeyDown = (e: KeyboardEvent) => {
-      if (hasOpenModal || undoStackRef.current.length === 0) return;
-      if (!isAdminUndoShortcut(e)) return;
-      e.preventDefault();
-      void handleUndo();
-    };
-    window.addEventListener("keydown", onUndoKeyDown);
-    return () => window.removeEventListener("keydown", onUndoKeyDown);
-  }, [hasOpenModal, handleUndo]);
+  const { undoStack, undoing, recordUndo, handleUndo } = useScheduleUndo(hasOpenModal);
 
-  const edit = async (lesson: Lesson, date: string, payload: LessonMutation) => {
-    try {
-      const gid = payload.group_id ?? lesson.group_id ?? (groupId ?? 0);
-      const isPermanentEdit = payload.is_replacement === false;
-      const hadExistingLesson = Boolean(lesson.id && lesson.subject_id);
-      if (isPermanentEdit) {
-        if (!lesson.is_replacement && lesson.id > 0) {
-          await api.template.updateLesson(lesson.id, {
-            subject_id: payload.subject_id,
-            teacher_id: payload.teacher_id,
-            second_teacher_id: payload.second_teacher_id,
-            day_of_week: lesson.day_of_week,
-            lesson_number: payload.lesson_number,
-            week_type: lesson.week_type || payload.week_type || "both",
-            room: payload.room || "",
-          });
-        } else if (activeVersion?.id && gid && payload.subject_id) {
-          const day = calendarDateIsoToUtcDate(date).getUTCDay() || 7;
-          await api.template.createLesson({
-            version_id: activeVersion.id,
-            group_id: gid,
-            subject_id: payload.subject_id,
-            teacher_id: payload.teacher_id,
-            second_teacher_id: payload.second_teacher_id,
-            day_of_week: lesson.day_of_week || (day >= 1 && day <= 5 ? day : 1),
-            lesson_number: payload.lesson_number,
-            week_type: payload.week_type || lesson.week_type || "both",
-            room: payload.room || "",
-            date,
-          });
-          if (lesson.is_replacement) {
-            try {
-              await api.dated.restore({
-                group_id: gid,
-                date,
-                lesson_number: payload.lesson_number,
-              });
-            } catch {
-              // Ignore restore failure if no dated override existed
-            }
-          }
-        } else {
-          await api.dated.replace({
-            group_id: gid,
-            date,
-            lesson_number: payload.lesson_number,
-            subject_id: payload.subject_id ?? null,
-            teacher_id: payload.teacher_id ?? null,
-            second_teacher_id: payload.second_teacher_id ?? null,
-            room: payload.room ?? null,
-          });
-          if (gid) {
-            recordUndo({
-              kind: "remove_replacement",
-              label: "разова заміна",
-              groupId: gid,
-              date,
-              lessonNumber: payload.lesson_number,
-            });
-          }
-        }
-      } else {
-        await api.dated.replace({
-          group_id: gid,
-          date,
-          lesson_number: payload.lesson_number,
-          subject_id: payload.subject_id ?? null,
-          teacher_id: payload.teacher_id ?? null,
-          second_teacher_id: payload.second_teacher_id ?? null,
-          room: payload.room ?? null,
-        });
-        if (gid) {
-          if (hadExistingLesson && lesson.is_replacement && payload.lesson_number === lesson.lesson_number) {
-            recordUndo({
-              kind: "restore_replacement",
-              label: `редагування «${lesson.subject_name}»`,
-              groupId: gid,
-              date,
-              lessonNumber: lesson.lesson_number,
-              subjectId: lesson.subject_id ?? null,
-              teacherId: lesson.teacher_id ?? null,
-              secondTeacherId: lesson.second_teacher_id ?? null,
-              room: lesson.room ?? null,
-            });
-          } else {
-            recordUndo({
-              kind: "remove_replacement",
-              label: hadExistingLesson ? `заміна «${lesson.subject_name}»` : "додана разова пара",
-              groupId: gid,
-              date,
-              lessonNumber: payload.lesson_number,
-            });
-          }
-        }
-      }
-      invalidateScheduleCache();
-      await refreshCurrentWeek();
-      setToast(isPermanentEdit ? "Постійний розклад оновлено." : "Разову зміну збережено.", "success");
-    } catch (e: any) {
-      setToast(e?.message || "Не вдалося зберегти зміну.", "error");
-      throw e;
+  // This editor is always date-scoped. Template writes belong to PermanentScheduleEditor.
+  const saveDatedLesson = async (date: string, payload: LessonMutation, lesson?: Lesson) => {
+    const gid = payload.group_id ?? lesson?.group_id ?? groupId;
+    if (!gid) throw new Error("Оберіть групу.");
+    await api.dated.replace({
+      group_id: gid,
+      date,
+      lesson_number: payload.lesson_number,
+      subject_id: payload.subject_id ?? null,
+      teacher_id: payload.teacher_id ?? null,
+      second_teacher_id: payload.second_teacher_id ?? null,
+      room: payload.room ?? null,
+    });
+    const target = { groupId: gid, date, lessonNumber: payload.lesson_number };
+    if (lesson?.is_replacement) {
+      recordUndo({
+        ...target,
+        kind: "restore_replacement",
+        label: `редагування «${lesson.subject_name}»`,
+        subjectId: lesson.subject_id ?? null,
+        teacherId: lesson.teacher_id ?? null,
+        secondTeacherId: lesson.second_teacher_id ?? null,
+        room: lesson.room_override ?? lesson.room ?? null,
+      });
+    } else {
+      recordUndo({
+        ...target,
+        kind: "remove_replacement",
+        label: lesson ? `заміна «${lesson.subject_name}»` : "додана разова пара",
+      });
     }
+    invalidateScheduleCache();
+    setToast(lesson ? "Разову зміну збережено." : "Разову пару додано.", "success");
   };
 
   const handleMoveSelect = (lesson: Lesson | null) => {
@@ -527,7 +336,6 @@ export function AdminScheduleEditor() {
       });
       setToast("Заняття на дату скасовано.", "success");
       invalidateScheduleCache();
-      await refreshCurrentWeek();
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Не вдалося скасувати заняття на дату", "error");
     }
@@ -553,7 +361,6 @@ export function AdminScheduleEditor() {
       });
       setToast("Заняття відновлено!", "success");
       invalidateScheduleCache();
-      await refreshCurrentWeek();
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Не вдалося відновити заняття", "error");
     }
@@ -572,7 +379,6 @@ export function AdminScheduleEditor() {
       });
       setToast("Заміну прибрано, розклад відновлено.", "success");
       invalidateScheduleCache();
-      await refreshCurrentWeek();
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Не вдалося прибрати заміну", "error");
     }
@@ -652,7 +458,6 @@ export function AdminScheduleEditor() {
             note: lesson.note || null,
           });
           invalidateScheduleCache();
-          await refreshCurrentWeek();
           setToast("Подію сесії скопійовано.", "success");
           return;
         }
@@ -672,7 +477,6 @@ export function AdminScheduleEditor() {
         });
         setBuffer(null);
         invalidateScheduleCache();
-        await refreshCurrentWeek();
         setToast("Подію сесії переміщено.", "success");
         return;
       }
@@ -701,7 +505,6 @@ export function AdminScheduleEditor() {
       }
       setBuffer(null);
       invalidateScheduleCache();
-      await refreshCurrentWeek();
       setToast("Заняття перенесено (разова зміна).", "success");
     } catch (cause) {
       setWeek(previousWeek);
@@ -712,37 +515,6 @@ export function AdminScheduleEditor() {
     }
   };
 
-  const create = async (payload: LessonMutation) => {
-    try {
-      const targetDate = payload.date ?? formatKyivDateIso();
-      const gid = payload.group_id ?? (groupId ?? 0);
-      await api.dated.replace({
-        group_id: gid,
-        date: targetDate,
-        lesson_number: payload.lesson_number,
-        subject_id: payload.subject_id ?? null,
-        teacher_id: payload.teacher_id ?? null,
-        second_teacher_id: payload.second_teacher_id ?? null,
-        room: payload.room ?? null,
-      });
-      if (gid) {
-        recordUndo({
-          kind: "remove_replacement",
-          label: "додана разова пара",
-          groupId: gid,
-          date: targetDate,
-          lessonNumber: payload.lesson_number,
-        });
-      }
-      invalidateScheduleCache();
-      await refreshCurrentWeek();
-      setToast("Разову пару додано.", "success");
-    } catch (e: any) {
-      setToast(e instanceof Error ? e.message : "Не вдалося додати пару", "error");
-      throw e;
-    }
-  };
-  
   const remove = async (lesson: Lesson, targetDate?: string) => {
     const dateToCancel = targetDate || week?.find((day) => day.lessons.some((item) => item.id === lesson.id))?.date || (today?.date || week?.[0]?.date) || "";
     if (lesson.is_replacement) {
@@ -788,7 +560,6 @@ export function AdminScheduleEditor() {
       setToast("Пари успішно обміняно місцями!", "success");
       setSwapSource(null);
       invalidateScheduleCache();
-      await refreshCurrentWeek();
     } catch (err: any) {
       setToast(err?.message || "Не вдалося виконати обмін парами", "error");
     }
@@ -828,7 +599,6 @@ export function AdminScheduleEditor() {
         setToast("Заняття перенесено (разова зміна).", "success");
         setBuffer(null);
         invalidateScheduleCache();
-        await refreshCurrentWeek();
       } catch (err: any) {
         setToast(err?.message || "Помилка перенесення заняття", "error");
       }
@@ -888,7 +658,6 @@ export function AdminScheduleEditor() {
       );
       setBuffer(null);
       invalidateScheduleCache();
-      await refreshCurrentWeek();
     } catch (err: any) {
       setToast(err?.message || (action === "copy" ? "Помилка копіювання дня" : "Помилка перенесення дня"), "error");
     }
@@ -904,7 +673,6 @@ export function AdminScheduleEditor() {
         date: targetDate,
       });
       invalidateScheduleCache();
-      await refreshCurrentWeek();
       setToast(
         res.is_shortened
           ? "Встановлено скорочений день (пари по 50 хв, перерви 10 хв)"
@@ -934,7 +702,7 @@ export function AdminScheduleEditor() {
         "success"
       );
       setCuratorModalOpen(false);
-      await refreshCurrentWeek();
+      invalidateScheduleCache();
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Помилка операції з виховними годинами", "error");
     } finally {
@@ -1380,7 +1148,7 @@ export function AdminScheduleEditor() {
               onQuickJump={handleQuickJump}
               onMove={(lesson, date, lessonNumber) => void moveLesson(lesson, date, lessonNumber)}
               onEdit={(lesson) => handleEditLesson(lesson)}
-              onCreate={(date, lessonNumber) => setEditor({ date, lesson: lessonNumber ? { lesson_number: lessonNumber } as any : undefined })}
+              onCreate={(date, lessonNumber) => setEditor({ date, lessonNumber })}
               swapSourceLesson={swapSource?.lesson}
               swapSourceDate={swapSource?.date}
               onSwapSelectLesson={handleSwapSelect}
@@ -1585,7 +1353,7 @@ export function AdminScheduleEditor() {
                                   ) : (
                                     <button
                                       type="button"
-                                      onClick={() => setEditor({ date: currentDay.date, lesson: { lesson_number: slotNum } as any })}
+                                      onClick={() => setEditor({ date: currentDay.date, lessonNumber: slotNum })}
                                       className="flex-1 sm:flex-none min-h-[38px] px-3 rounded-lg border border-dashed border-sys-border bg-white/5 text-xs font-medium text-sys-text-secondary hover:text-sys-text-primary hover:border-sys-accent transition-colors"
                                     >
                                       + Додати пару
@@ -1613,7 +1381,7 @@ export function AdminScheduleEditor() {
 
       {editor && (
         <LessonEditor
-          key={editor.lesson?.id ?? editor.date + "-" + (editor.lesson?.lesson_number ?? "new")}
+          key={editor.lesson?.id ?? editor.date + "-" + (editor.lessonNumber ?? "new")}
           initialWeekType={weekType}
           lesson={editor.lesson}
           date={editor.date}
@@ -1623,10 +1391,9 @@ export function AdminScheduleEditor() {
           groups={groups}
           availabilityWeek={availabilityWeek}
           onClose={() => setEditor(null)}
-          onSave={(payload) => editor.lesson ? edit(editor.lesson, editor.date, payload) : create(payload)}
+          initialLessonNumber={editor.lessonNumber}
+          onSave={(payload) => saveDatedLesson(editor.date, payload, editor.lesson)}
           onDelete={editor.lesson ? () => remove(editor.lesson!, editor.date) : undefined}
-          isOneOff={true}
-          weekRangeText={weekRange}
         />
       )}
       {curatorModalOpen && (
@@ -1726,7 +1493,6 @@ export function AdminScheduleEditor() {
           setToast={setToast}
           onEventsChanged={async () => {
             invalidateScheduleCache();
-            await refreshCurrentWeek();
           }}
         />
       )}
@@ -1741,7 +1507,6 @@ export function AdminScheduleEditor() {
           setToast={setToast}
           onEventsChanged={async () => {
             invalidateScheduleCache();
-            await refreshCurrentWeek();
           }}
         />
       )}

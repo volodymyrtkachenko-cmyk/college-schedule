@@ -132,13 +132,13 @@ interface UseScheduleSelectionParams {
   setWeekAnchorDate: React.Dispatch<React.SetStateAction<Date>>;
   isCurrentWeek: boolean;
   mode: "student" | "teacher";
-  toggleMode: (target: "student" | "teacher") => void;
+  toggleMode: (target: "student" | "teacher", persist?: boolean) => void;
   groups: ReferenceRecord[];
   groupId: number | null;
-  setGroupId: (id: number) => void;
+  setGroupId: (id: number, persist?: boolean) => void;
   teachers: ReferenceRecord[];
   teacherId: number | null;
-  setTeacherId: (id: number) => void;
+  setTeacherId: (id: number, persist?: boolean) => void;
   today: ScheduleResponse | null;
   week: ScheduleResponse[];
   semesterStart: string | null;
@@ -444,11 +444,11 @@ export function useScheduleSelection({
         histState.scheduleEntityId > 0
       ) {
         if (histState.scheduleMode === "student") {
-          toggleMode("student");
-          if (histState.scheduleEntityId !== groupId) setGroupId(histState.scheduleEntityId);
+          toggleMode("student", false);
+          if (histState.scheduleEntityId !== groupId) setGroupId(histState.scheduleEntityId, false);
         } else {
-          toggleMode("teacher");
-          if (histState.scheduleEntityId !== teacherId) setTeacherId(histState.scheduleEntityId);
+          toggleMode("teacher", false);
+          if (histState.scheduleEntityId !== teacherId) setTeacherId(histState.scheduleEntityId, false);
         }
         return;
       }
@@ -461,11 +461,11 @@ export function useScheduleSelection({
             const savedMode = window.localStorage.getItem("schedule:mode") === "teacher" ? "teacher" : "student";
             const savedGid = Number(window.localStorage.getItem("schedule:groupId")) || null;
             const savedTid = Number(window.localStorage.getItem("schedule:teacherId")) || null;
-            toggleMode(savedMode);
+            toggleMode(savedMode, false);
             if (savedMode === "student" && savedGid && savedGid !== groupId) {
-              setGroupId(savedGid);
+              setGroupId(savedGid, false);
             } else if (savedMode === "teacher" && savedTid && savedTid !== teacherId) {
-              setTeacherId(savedTid);
+              setTeacherId(savedTid, false);
             }
           }
         } catch {}
@@ -476,8 +476,8 @@ export function useScheduleSelection({
         const raw = decodeURIComponent(groupMatch[1]);
         const matched = groups.find((g) => g.name.toLowerCase() === raw.toLowerCase());
         if (matched && matched.id !== groupId) {
-          toggleMode("student");
-          setGroupId(matched.id);
+          toggleMode("student", false);
+          setGroupId(matched.id, false);
         }
         return;
       }
@@ -486,8 +486,8 @@ export function useScheduleSelection({
         const rawSlug = decodeURIComponent(teacherMatch[1]);
         const matched = teachers.find((t) => toTeacherSlug(t.name) === rawSlug);
         if (matched && matched.id !== teacherId) {
-          toggleMode("teacher");
-          setTeacherId(matched.id);
+          toggleMode("teacher", false);
+          setTeacherId(matched.id, false);
         }
       }
     };
@@ -495,14 +495,22 @@ export function useScheduleSelection({
     return () => window.removeEventListener("popstate", handlePopState);
   }, [groups, teachers, groupId, teacherId, toggleMode, setGroupId, setTeacherId]);
 
+  const [returnTarget, setReturnTarget] = useState<ReturnTarget | null>(null);
+  useEffect(() => {
+    if (returnTarget?.mode === mode && returnTarget.id === (mode === "student" ? groupId : teacherId)) {
+      setReturnTarget(null);
+    }
+  }, [returnTarget, mode, groupId, teacherId]);
+
   const handleSelectContextOption = useCallback(
-    (tab: "student" | "teacher", id: number) => {
-      toggleMode(tab);
+    (tab: "student" | "teacher", id: number, persist = true) => {
+      if (persist) setReturnTarget(null);
+      toggleMode(tab, persist);
       if (tab === "student") {
-        setGroupId(id);
+        setGroupId(id, persist);
         recordRecentGroup(id);
       } else {
-        setTeacherId(id);
+        setTeacherId(id, persist);
         recordRecentTeacher(id);
       }
       syncBrowserUrl(tab, id);
@@ -520,7 +528,6 @@ export function useScheduleSelection({
     [handleSelectContextOption, completeSetup, setToast]
   );
 
-  const [returnTarget, setReturnTarget] = useState<ReturnTarget | null>(null);
   const initialReturnCheckedRef = useRef(false);
 
   // When deep-linking to another group/teacher route (e.g. from Atlas), show a one-tap return banner
@@ -587,21 +594,25 @@ export function useScheduleSelection({
       }
 
       const currentId = mode === "student" ? groupId : teacherId;
+      if (currentId === targetId && mode === target.mode) return;
       const currentLabel =
         mode === "student"
           ? groups.find((g) => g.id === groupId)?.name || "Моєї групи"
           : teachers.find((t) => t.id === teacherId)?.name || "Мого розкладу";
       if (currentId) {
-        setReturnTarget({ mode, id: currentId, label: currentLabel });
+        setReturnTarget(previous =>
+          previous?.mode === target.mode && previous.id === targetId ? null :
+            previous ?? { mode, id: currentId, label: currentLabel }
+        );
       }
-      handleSelectContextOption(target.mode, targetId);
+      handleSelectContextOption(target.mode, targetId, false);
     },
     [groups, teachers, mode, groupId, teacherId, setToast, handleSelectContextOption]
   );
 
   const handleReturnBack = useCallback(() => {
     if (!returnTarget) return;
-    handleSelectContextOption(returnTarget.mode, returnTarget.id);
+    handleSelectContextOption(returnTarget.mode, returnTarget.id, false);
     setReturnTarget(null);
   }, [returnTarget, handleSelectContextOption]);
 

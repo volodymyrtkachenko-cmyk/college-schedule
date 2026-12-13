@@ -78,6 +78,7 @@ export function SearchableSelect({
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") {
+      if (open) event.preventDefault();
       setOpen(false);
       setQuery("");
       return;

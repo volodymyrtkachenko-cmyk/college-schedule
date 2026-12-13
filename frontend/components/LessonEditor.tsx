@@ -2,7 +2,7 @@
 import { FormEvent, useEffect, useRef, useState, useMemo } from "react";
 import { api, DirectoryItem, Lesson, LessonMutation, ScheduleResponse, WeekType } from "../lib/api";
 import { ReferenceRecord } from "../lib/api";
-import { calendarDateIsoToUtcDate } from "../lib/date";
+import { dayFromDate, initialLessonDraft, occupiedRooms, roomConflict } from "../lib/admin/lessonEditor";
 import { SearchableSelect } from "./SearchableSelect";
 import { SearchableTextInput } from "./SearchableTextInput";
 import { AlertTriangleIcon, CloseIcon } from "./ui/Icons";
@@ -18,9 +18,8 @@ type Props = {
   onSave: (payload: LessonMutation) => Promise<void>;
   onDelete?: () => Promise<void>;
   onClose: () => void;
-  isOneOff?: boolean;
-  weekRangeText?: string;
-  isTemplate?: boolean;
+  initialDay?: number;
+  initialLessonNumber?: number;
 };
 const LESSON_TIME_LABELS: Record<number, string> = {
   1: "1 пара · 9:00–10:20",
@@ -36,24 +35,6 @@ const DAY_OPTIONS: [string, string][] = [
   ["4", "Четвер"],
   ["5", "П’ятниця"],
 ];
-function dayFromDate(date: string) {
-  const day = calendarDateIsoToUtcDate(date).getUTCDay() || 7;
-  return day >= 1 && day <= 5 ? day : 1;
-}
-function initial(lesson: Lesson | undefined, date: string, scheduleMode: "student"|"teacher", defaultGroupId: number|null, defaultTeacherId: number|null, initialWeekType: WeekType = "both"): LessonMutation {
-  return {
-    group_id: lesson?.group_id ?? (scheduleMode === "student" ? (defaultGroupId ?? 0) : 0),
-    date,
-    day_of_week: lesson?.day_of_week ?? dayFromDate(date),
-    lesson_number: lesson?.lesson_number ?? 1,
-    is_replacement: lesson?.is_replacement ?? false,
-    subject_id: lesson?.subject_id,
-    teacher_id: lesson?.teacher_id ?? (scheduleMode === "teacher" ? defaultTeacherId : null),
-    second_teacher_id: lesson?.second_teacher_id ?? null,
-    week_type: lesson?.week_type ?? initialWeekType,
-    room: lesson?.room_override ?? "",
-  };
-}
 export function LessonEditor({
   lesson,
   date,
@@ -66,19 +47,23 @@ export function LessonEditor({
   onSave,
   onDelete,
   onClose,
-  isOneOff = false,
-  weekRangeText = "",
-  isTemplate = false,
+  initialDay,
+  initialLessonNumber,
 }: Props) {
+  const isOneOff = Boolean(date);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const [form, setForm] = useState(() => initial(lesson, date, scheduleMode, defaultGroupId, defaultTeacherId, initialWeekType));
+  const [original] = useState(() => initialLessonDraft(
+    lesson, date, scheduleMode, defaultGroupId, defaultTeacherId, initialWeekType, initialDay, initialLessonNumber
+  ));
+  const [form, setForm] = useState(original);
+  const saveLock = useRef(false);
   const [subjects, setSubjects] = useState<DirectoryItem[]>([]);
   const [teacherSubjects, setTeacherSubjects] = useState<Record<number, number[]>>({});
   const [teachers, setTeachers] = useState<ReferenceRecord[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
+      if (e.key === "Escape" && !busy && !e.defaultPrevented) {
         onClose();
       }
     };
@@ -113,72 +98,23 @@ export function LessonEditor({
     return rooms.length > 0 ? rooms.join(" / ") : "";
   }, [teachers, form.teacher_id, form.second_teacher_id]);
 
-  const occupiedRoomsMap = useMemo(() => {
-    const map = new Map<string, string>();
-    if (!availabilityWeek) return map;
-    const targetDay = form.day_of_week ?? dayFromDate(date);
-    const targetLessonNum = form.lesson_number;
-    const targetWeekType = form.week_type ?? "both";
-
-    for (const day of availabilityWeek) {
-      const dayNum = calendarDateIsoToUtcDate(day.date).getUTCDay() || 7;
-      if (dayNum !== targetDay) continue;
-      for (const l of day.lessons) {
-        if (lesson && l.id === lesson.id) continue;
-        if (l.lesson_number !== targetLessonNum) continue;
-        const weekOverlap =
-          targetWeekType === "both" || l.week_type === "both" || targetWeekType === l.week_type;
-        if (!weekOverlap) continue;
-        const r = (l.room_override || l.room || "").trim();
-        if (r) map.set(r.toLowerCase(), l.group_name || l.subject_name || "зайнято");
-      }
-    }
-    return map;
-  }, [availabilityWeek, form.day_of_week, form.lesson_number, form.week_type, date, lesson]);
+  const occupiedRoomsMap = useMemo(
+    () => occupiedRooms(availabilityWeek, form.day_of_week ?? dayFromDate(date), form.lesson_number, form.week_type, lesson, date),
+    [availabilityWeek, form.day_of_week, form.lesson_number, form.week_type, date, lesson]
+  );
 
   const uniqueRooms = useMemo(() => {
     if (!teachers) return [];
     const baseRooms = Array.from(new Set(teachers.map((t) => t.room).filter(Boolean) as string[])).sort();
     return baseRooms.map((r) => {
-      const busyBy = occupiedRoomsMap.get(r.trim().toLowerCase());
+      const busyBy = roomConflict(occupiedRoomsMap, r);
       return busyBy ? `${r} (зайнято: ${busyBy})` : r;
     });
   }, [teachers, occupiedRoomsMap]);
 
   const currentRoom = (form.room ? form.room.trim() : "") || (teacherRoom ? teacherRoom.trim() : "");
 
-  const roomConflictInfo = useMemo(() => {
-    if (!availabilityWeek || !currentRoom) return null;
-    const targetDay = form.day_of_week ?? dayFromDate(date);
-    const targetLessonNum = form.lesson_number;
-    const targetWeekType = form.week_type ?? "both";
-
-    for (const day of availabilityWeek) {
-      const dayNum = calendarDateIsoToUtcDate(day.date).getUTCDay() || 7;
-      if (dayNum !== targetDay) continue;
-
-      for (const l of day.lessons) {
-        if (lesson && l.id === lesson.id) continue;
-        if (l.lesson_number !== targetLessonNum) continue;
-
-        const weekOverlap =
-          targetWeekType === "both" ||
-          l.week_type === "both" ||
-          targetWeekType === l.week_type;
-
-        if (!weekOverlap) continue;
-
-        const lessonRoom = (l.room_override || l.room || "").trim();
-        if (lessonRoom && lessonRoom.toLowerCase() === currentRoom.toLowerCase()) {
-          const detail = l.group_name
-            ? `${l.group_name} (${l.subject_name || l.teacher_name || ""})`
-            : (l.subject_name || "Інше заняття");
-          return detail;
-        }
-      }
-    }
-    return null;
-  }, [availabilityWeek, currentRoom, form.day_of_week, form.lesson_number, form.week_type, date, lesson]);
+  const roomConflictInfo = roomConflict(occupiedRoomsMap, currentRoom);
 
   const sortedSubjects = useMemo(() => {
     if (!form.teacher_id || !teacherSubjects[form.teacher_id]) return subjects;
@@ -200,11 +136,30 @@ export function LessonEditor({
        ...others
     ];
   }, [subjects, form.teacher_id, teacherSubjects]);
+  const named = (items: { id: number; name: string }[], id?: number | null) =>
+    id ? items.find(item => item.id === id)?.name || `№${id}` : "—";
+  const weeks = { both: "Щотижня", numerator: "Чисельник", denominator: "Знаменник" };
+  const originalRoom = original.room?.trim() || (lesson?.room ? `${lesson.room} (авто)` : "авто");
+  const nextRoom = form.room?.trim() || (teacherRoom ? `${teacherRoom} (авто)` : "авто");
+  const changes = [
+    ["Група", named(groups, original.group_id), named(groups, form.group_id)],
+    ["Предмет", named(subjects, original.subject_id), named(subjects, form.subject_id)],
+    ["Викладач", named(teachers, original.teacher_id), named(teachers, form.teacher_id)],
+    ["2-й викладач", named(teachers, original.second_teacher_id), named(teachers, form.second_teacher_id)],
+    ["День", DAY_OPTIONS[(original.day_of_week ?? 1) - 1]?.[1], DAY_OPTIONS[(form.day_of_week ?? 1) - 1]?.[1]],
+    ["Пара", original.lesson_number, form.lesson_number],
+    ["Тиждень", weeks[original.week_type], weeks[form.week_type]],
+    ["Аудиторія", originalRoom, original.room === form.room && original.teacher_id === form.teacher_id &&
+      original.second_teacher_id === form.second_teacher_id ? originalRoom : nextRoom],
+  ].filter(([, before, after]) => before !== after);
+
+  const canSave = !busy && !loadingDirectories && (!lesson || changes.length > 0);
   function update<K extends keyof LessonMutation>(key: K, value: LessonMutation[K]) {
     setForm((current) => ({ ...current, [key]: value }));
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!canSave || saveLock.current) return;
     if (!form.subject_id) {
       setError("Оберіть предмет зі списку.");
       return;
@@ -214,12 +169,9 @@ export function LessonEditor({
       return;
     }
     
-    const payload = { ...form, date };
-    if (payload.room !== undefined) {
-      payload.room = payload.room ? payload.room.trim() : null;
-      if (payload.room === "") payload.room = null;
-    }
+    const payload = { ...form, date, room: form.room?.trim() || null };
 
+    saveLock.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -232,11 +184,13 @@ export function LessonEditor({
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не вдалося зберегти");
     } finally {
+      saveLock.current = false;
       setBusy(false);
     }
   }
+  const deleteLabel = isOneOff ? lesson?.is_replacement ? "Прибрати заміну" : "Скасувати пару" : "Видалити";
   async function remove() {
-    if (!onDelete || !window.confirm(`Видалити заняття «${lesson?.subject_name ?? ""}»?`)) return;
+    if (!onDelete || !window.confirm(`${deleteLabel} «${lesson?.subject_name ?? ""}»?`)) return;
     setBusy(true);
     setError(null);
     try { await onDelete(); onClose(); }
@@ -270,6 +224,7 @@ export function LessonEditor({
             </h2>
             <button
               type="button"
+              disabled={busy}
               onClick={onClose}
               aria-label="Закрити панель"
               className="flex h-8 w-8 items-center justify-center rounded-lg text-sys-text-secondary hover:text-sys-text-primary hover:bg-sys-bg transition-colors"
@@ -278,22 +233,27 @@ export function LessonEditor({
             </button>
           </div>
 
-          {/* Warning Banner: One-off substitution */}
-          {isOneOff && weekRangeText && (
-            <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
-              <AlertTriangleIcon className="h-4 w-4 shrink-0" />
-              <span className="truncate">Разова зміна — лише {weekRangeText}</span>
-            </div>
-          )}
+          <p className="mt-1 text-xs font-medium text-sys-text-secondary">
+            {isOneOff ? `Лише ${date.split("-").reverse().join(".")}` : "Постійний розклад"}
+            {" · "}{named(groups, form.group_id)} · {form.lesson_number} пара
+          </p>
         </div>
 
         {/* Scrollable Form Body */}
-        <form id="lesson-editor-form" onSubmit={submit} className="flex-1 overflow-y-auto overflow-x-clip [scrollbar-gutter:stable] overscroll-contain px-5 py-4 space-y-4">
+        <form id="lesson-editor-form" onSubmit={submit}
+          onKeyDownCapture={(event) => {
+            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (canSave) event.currentTarget.requestSubmit();
+          }}
+          className="flex-1 overflow-y-auto overflow-x-clip [scrollbar-gutter:stable] overscroll-contain px-5 py-4 space-y-4">
           {scheduleMode === "teacher" && (
             <label className="form-label">
               <span>Група</span>
               <SearchableSelect
                 options={groups}
+                disabled={Boolean(lesson?.group_id)}
                 value={form.group_id || null}
                 onChange={(id) => update("group_id", id ?? 0)}
                 placeholder="Знайти групу"
@@ -353,6 +313,7 @@ export function LessonEditor({
               <span>День</span>
               <select
                 className="form-control"
+                disabled={isOneOff}
                 value={form.day_of_week ?? dayFromDate(date)}
                 onChange={(e) => update("day_of_week", Number(e.target.value))}
               >
@@ -366,6 +327,7 @@ export function LessonEditor({
               <select
                 className="form-control"
                 required
+                disabled={isOneOff && Boolean(lesson)}
                 value={form.lesson_number}
                 onChange={(e) => update("lesson_number", Number(e.target.value))}
               >
@@ -412,23 +374,26 @@ export function LessonEditor({
             )}
           </label>
 
-          {scheduleMode === "student" && (
-            <label className="flex items-center gap-2.5 cursor-pointer pt-1 !flex-row w-fit">
-              <input
-                type="checkbox"
-                className="w-4 h-4 rounded border-sys-border bg-sys-input text-sys-accent focus:ring-sys-accent cursor-pointer"
-                checked={form.is_replacement ?? false}
-                onChange={(e) => update("is_replacement", e.target.checked)}
-              />
-              <span className="font-medium text-sm select-none text-sys-text-primary">Разова заміна</span>
-            </label>
+          {changes.length > 0 && (
+            <div className="rounded-xl bg-sys-bg p-3 text-xs text-sys-text-secondary">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <strong className="text-sys-text-primary">{lesson ? "Зміни" : "Нова пара"}</strong>
+                <button type="button" disabled={busy} className="font-semibold underline underline-offset-2"
+                  onClick={() => { setForm(original); setError(null); }}>Скинути зміни</button>
+              </div>
+              {changes.map(([field, before, after]) => (
+                <p key={field} className="mt-1 [overflow-wrap:anywhere]">
+                  {field} · {lesson && <>{before} → </>}<strong className="text-sys-text-primary">{after}</strong>
+                </p>
+              ))}
+            </div>
           )}
 
           {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3">{error}</p>}
         </form>
 
         {/* Sticky Action Footer */}
-        <div className="sticky bottom-0 z-10 flex items-center justify-between gap-2.5 border-t border-sys-border bg-sys-card px-5 py-3.5">
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 border-t border-sys-border bg-sys-card px-3 py-3.5">
           <div>
             {lesson && onDelete ? (
               <button
@@ -437,13 +402,14 @@ export function LessonEditor({
                 onClick={remove}
                 className="h-10 rounded-xl border border-sys-border bg-sys-bg px-3.5 text-xs font-semibold text-sys-text-secondary hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 active:scale-[0.98] transition-colors disabled:opacity-50"
               >
-                Видалити
+                {deleteLabel}
               </button>
             ) : null}
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={busy}
               onClick={onClose}
               className="h-10 rounded-xl border border-sys-border bg-sys-bg px-4 text-xs font-semibold text-sys-text-primary hover:border-sys-border-elevated active:scale-[0.98] transition-colors"
             >
@@ -452,8 +418,10 @@ export function LessonEditor({
             <button
               type="submit"
               form="lesson-editor-form"
-              disabled={busy || loadingDirectories}
-              className="h-10 rounded-xl bg-sys-accent px-5 text-xs font-bold text-white hover:opacity-90 active:scale-[0.98] transition-opacity disabled:opacity-50 shadow-sm"
+              disabled={!canSave}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              title="Зберегти (Ctrl / ⌘ + Enter)"
+              className="h-10 rounded-xl bg-sys-accentSolid px-5 text-xs font-bold text-sys-onAccent hover:opacity-90 active:scale-[0.98] transition-opacity disabled:opacity-50 shadow-sm"
             >
               {busy ? "Збереження…" : "Зберегти"}
             </button>

@@ -403,6 +403,9 @@ export function useSchedule(
             setTeachers(ts);
             cacheDirectoryList("schedule:groups", items);
             cacheDirectoryList("schedule:teachers", ts);
+            if (items.length && ts.length) {
+              try { window.localStorage.setItem("schedule:directoryCheckedAt", String(Date.now())); } catch {}
+            }
             if (needsUrlResolution) {
               applyUrlOrStorageResolution(items, ts, false);
             }
@@ -423,6 +426,11 @@ export function useSchedule(
     let deferTimer: ReturnType<typeof setTimeout> | null = null;
     let idleId: number | null = null;
 
+    const age = Date.now() - Number(readStoredItem("schedule:directoryCheckedAt"));
+    const knownGroup = !initialGroupId || parsedCachedGroups.some(group => group.id === initialGroupId);
+    const knownTeacher = !initialTeacherId || parsedCachedTeachers.some(teacher => teacher.id === initialTeacherId);
+    if (!user && !includeCancelled && age >= 0 && age < 300_000 && knownGroup && knownTeacher &&
+        parsedCachedGroups.length && parsedCachedTeachers.length && (!needsUrlResolution || resolvedFromCache)) return;
     if (hasLocalDirectory && (!needsUrlResolution || resolvedFromCache)) {
       if (typeof window !== "undefined" && "requestIdleCallback" in window) {
         idleId = (window as any).requestIdleCallback(loadDirectory, { timeout: 2000 });
@@ -442,7 +450,7 @@ export function useSchedule(
     };
   }, [initialGroupId, initialTeacherId, initialMode, initialGroups, initialTeachers, includeCancelled, user, isDirectLink]);
 
-  const toggleMode = (newMode: "student" | "teacher") => {
+  const toggleMode = (newMode: "student" | "teacher", persist = true) => {
     setMode(newMode);
     if (newMode === "teacher" && !teacherId) {
       let fallbackTid: number | null = null;
@@ -459,7 +467,7 @@ export function useSchedule(
       } catch {}
       setGroupId(fallbackGid ?? groups[0]?.id ?? null);
     }
-    if (!isSetupComplete) return;
+    if (!isSetupComplete || !persist) return;
     try {
       window.localStorage.setItem("schedule:mode", newMode);
     } catch {}
@@ -486,9 +494,14 @@ export function useSchedule(
     initialWeekStartIso, initialMode, initialGroupId, initialTeacherId, initialWeekJson, initialSeedToday,
   ]);
 
+  // Key verified data by request so a previous owner's week cannot seed the next owner's history.
+  const [verified, setVerified] = useState<{ request: typeof cacheRequest; days: ScheduleResponse[] } | null>(null);
+  const verifiedWeek = verified?.request === cacheRequest ? verified.days : null;
+
   // Read the week once after commit and before paint. An interrupted render must
   // never mark its data as visible or suppress an identical network response.
   useIsomorphicLayoutEffect(() => {
+    setVerified(null);
     if (!canReadWeek) return;
     if (mode === "student" ? !groupId : !teacherId) {
       lastRenderedWeekJsonRef.current = "";
@@ -505,49 +518,35 @@ export function useSchedule(
     let isSubscribed = true;
     let activeAbortController: AbortController | null = null;
     let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
-    const prefetchControllers: AbortController[] = [];
-
-    const scheduleAdjacentPrefetch = () => {
-      if (includeCancelled) return;
-      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-      if (typeof navigator !== "undefined") {
-        const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-        if (connection?.saveData || connection?.effectiveType?.includes("2g")) return;
-      }
+    let prefetchController: AbortController | null = null;
+    // Only warm the adjacent week that a visitor actually points at or focuses.
+    const warmWeek = (event: Event) => {
+      if (includeCancelled || document.hidden || !navigator.onLine || !(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>("button[data-week-offset]");
+      if (!button || button.disabled) return;
+      const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+      if (connection?.saveData || connection?.effectiveType?.includes("2g")) return;
       if (prefetchTimer !== null) clearTimeout(prefetchTimer);
       prefetchTimer = setTimeout(() => {
         prefetchTimer = null;
-        if (!isSubscribed) return;
-        for (const offsetDays of [-7, 7]) {
-          const adjDateKey = addDaysToCalendarIso(dateKey, offsetDays);
-          const adjKeys = buildScheduleStorageKeys({
-            mode,
-            groupId,
-            teacherId,
-            dateKey: adjDateKey,
-            includeCancelled,
-          });
-          if (isWeekFresh(adjKeys)) continue;
-          const controller =
-            typeof AbortController !== "undefined" ? new AbortController() : null;
-          if (controller) prefetchControllers.push(controller);
-          api
-            .week(
-              targetGroupId,
-              targetTeacherId,
-              calendarDateIsoToUtcDate(adjDateKey),
-              includeCancelled,
-              controller?.signal
-            )
-            .then((adjWeekResponse) => {
-              if (!isSubscribed || controller?.signal.aborted) return;
-              if (!Array.isArray(adjWeekResponse) || adjWeekResponse.length === 0) return;
-              storeScheduleWeek(adjKeys, adjWeekResponse, "prefetch");
-            })
-            .catch(() => {});
-        }
-      }, 180);
+        if (!isSubscribed || document.hidden || button.disabled || !button.matches(":hover, :focus-visible")) return;
+        const adjDateKey = addDaysToCalendarIso(dateKey, button.dataset.weekOffset === "1" ? 7 : -7);
+        const keys = buildScheduleStorageKeys({ mode, groupId, teacherId, dateKey: adjDateKey, includeCancelled });
+        if (isWeekFresh(keys) || prefetchController) return;
+        const controller = new AbortController();
+        prefetchController = controller;
+        api.week(targetGroupId, targetTeacherId, calendarDateIsoToUtcDate(adjDateKey), includeCancelled, controller.signal)
+          .then(days => {
+            if (isSubscribed && !controller.signal.aborted && days?.length) storeScheduleWeek(keys, days, "prefetch");
+          })
+          .catch(() => {})
+          .finally(() => { prefetchController = null; });
+      }, 140);
     };
+    if (!includeCancelled) {
+      document.addEventListener("pointerover", warmWeek);
+      document.addEventListener("focusin", warmWeek);
+    }
 
     let visible: { key: string; estimated: boolean } | null = null;
     const fetchSchedule = (forceNetwork = false, silentRevalidate = false) => {
@@ -567,7 +566,7 @@ export function useSchedule(
         }
         setLoading(false);
         if (snapshot.kind === "memory" && !forceNetwork && snapshot.isFresh) {
-          scheduleAdjacentPrefetch();
+          if (!includeCancelled) setVerified({ request: cacheRequest, days: snapshot.week });
           return;
         }
       } else if (!keepVisible) {
@@ -613,10 +612,11 @@ export function useSchedule(
           }
 
           visible = { key: keys.memKey, estimated: false };
+          if (!includeCancelled) setVerified({ request: cacheRequest, days: weekResponse });
           lastNetworkFetchAtRef.current = Date.now();
           setIsUsingFallbackCache(false);
           setError(null);
-          scheduleAdjacentPrefetch();
+
         })
         .catch(() => {
           if (!isSubscribed || requestController?.signal.aborted) return;
@@ -635,6 +635,7 @@ export function useSchedule(
           }
         })
         .finally(() => {
+          if (activeAbortController === requestController) activeAbortController = null;
           if (isSubscribed && !requestController?.signal.aborted) setLoading(false);
         });
     };
@@ -650,6 +651,7 @@ export function useSchedule(
     };
     const handleVisibilityOrOnline = (event: Event) => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (event.type !== "online" && (activeAbortController || navigator.onLine === false)) return;
       if (event.type !== "online" && Date.now() - lastNetworkFetchAtRef.current < 25_000) return;
       fetchSchedule(true, true);
     };
@@ -666,7 +668,8 @@ export function useSchedule(
     const liveInterval =
       typeof globalThis.setInterval === "function"
         ? globalThis.setInterval(() => {
-            if (typeof document !== "undefined" && document.visibilityState === "visible") {
+            if (!activeAbortController && navigator.onLine !== false && document.visibilityState === "visible" &&
+                Date.now() - lastNetworkFetchAtRef.current >= 25_000) {
               fetchSchedule(true, true);
             }
           }, 120_000)
@@ -676,7 +679,9 @@ export function useSchedule(
       isSubscribed = false;
       activeAbortController?.abort();
       if (prefetchTimer !== null) clearTimeout(prefetchTimer);
-      for (const c of prefetchControllers) c.abort();
+      prefetchController?.abort();
+      document.removeEventListener("pointerover", warmWeek);
+      document.removeEventListener("focusin", warmWeek);
       if (liveInterval !== null && typeof globalThis.clearInterval === "function") {
         globalThis.clearInterval(liveInterval);
       }
@@ -782,16 +787,16 @@ export function useSchedule(
       )
     );
   }
-  const updateGroupId = (id: number | null) => {
+  const updateGroupId = (id: number | null, persist = true) => {
     setGroupId(id);
-    if (isSetupComplete && id !== null) {
+    if (persist && isSetupComplete && id !== null) {
       try { window.localStorage.setItem("schedule:groupId", String(id)); } catch {}
     }
   };
 
-  const updateTeacherId = (id: number | null) => {
+  const updateTeacherId = (id: number | null, persist = true) => {
     setTeacherId(id);
-    if (isSetupComplete && id !== null) {
+    if (persist && isSetupComplete && id !== null) {
       try { window.localStorage.setItem("schedule:teacherId", String(id)); } catch {}
     }
   };
@@ -825,6 +830,7 @@ export function useSchedule(
     setGroupId: updateGroupId,
     today,
     week,
+    verifiedWeek,
     semesterStart,
     loading,
     isUsingFallbackCache,

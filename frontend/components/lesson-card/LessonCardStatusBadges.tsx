@@ -142,7 +142,7 @@ export function LessonStatusBadge({
     );
   }
   if (lesson.is_replacement && subtle) {
-    return <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">Заміна</span>;
+    return <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300"><span aria-hidden="true" className="size-1.5 rounded-full bg-current" />Заміна</span>;
   }
   if (lesson.is_replacement) {
     return (

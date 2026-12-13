@@ -82,22 +82,9 @@ function resolveRecentTeacherIds(): number[] {
 function readSnapshotFromStorage(): RecentSelectionsSnapshot {
   if (typeof window === "undefined") return DEFAULT_SNAPSHOT;
 
-  const groupIds = resolveRecentGroupIds();
-  const teacherIds = resolveRecentTeacherIds();
-
-  if (
-    _cachedSnapshot &&
-    _cachedSnapshot.groupIds.length === groupIds.length &&
-    _cachedSnapshot.teacherIds.length === teacherIds.length &&
-    _cachedSnapshot.groupIds.every((id, idx) => id === groupIds[idx]) &&
-    _cachedSnapshot.teacherIds.every((id, idx) => id === teacherIds[idx])
-  ) {
-    return _cachedSnapshot;
-  }
-
-  const next: RecentSelectionsSnapshot = { groupIds, teacherIds };
-  _cachedSnapshot = next;
-  return next;
+  if (_cachedSnapshot) return _cachedSnapshot;
+  _cachedSnapshot = { groupIds: resolveRecentGroupIds(), teacherIds: resolveRecentTeacherIds() };
+  return _cachedSnapshot;
 }
 
 function notifySubscribers() {
@@ -137,6 +124,7 @@ function subscribe(callback: () => void) {
     window.addEventListener("classroom-linked-change", handleCustom);
     return () => {
       _subscribers.delete(callback);
+      if (!_subscribers.size) _cachedSnapshot = null;
       window.removeEventListener("storage", handleStorage);
       window.removeEventListener(RECENT_SELECTIONS_CHANGE_EVENT, handleCustom);
       window.removeEventListener("classroom-linked-change", handleCustom);

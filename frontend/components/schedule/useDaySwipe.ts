@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, type TouchEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type MouseEvent, type TouchEvent } from "react";
 import { computeMobileSwipeEntryOffset, daySwipeDirection } from "../../lib/motion";
 
 const useLayout = typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -32,6 +32,7 @@ export function useDaySwipe({ dayKey, daySlideDir, shouldReduceMotion, next, pre
   const frame = useRef<number | null>(null);
   const animation = useRef<Animation | null>(null);
   const release = useRef<{ direction: -1 | 1; offset: number } | null>(null);
+  const blockTapUntil = useRef(0);
   const lastDay = useRef(dayKey);
 
   const stop = useCallback(() => {
@@ -88,6 +89,7 @@ export function useDaySwipe({ dayKey, daySlideDir, shouldReduceMotion, next, pre
 
     // Taps and vertical scrolling leave any ongoing animation alone.
     const { clientX: x, clientY: y } = event.touches[0];
+    blockTapUntil.current = 0;
     const started = performance.now();
     gesture.current = { x, y, started, lastX: x, lastTime: started, velocity: 0,
       base: 0, offset: 0, horizontal: false };
@@ -103,7 +105,7 @@ export function useDaySwipe({ dayKey, daySlideDir, shouldReduceMotion, next, pre
     const dy = clientY - drag.y;
     if (!drag.horizontal) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) <= 8) return;
-      if (Math.abs(dx) <= Math.abs(dy) * 1.1) return onTouchCancel();
+      if (Math.abs(dx) <= Math.abs(dy) * 1.25) return onTouchCancel();
       drag.horizontal = true;
       if (animation.current) {
         const transform = getComputedStyle(el).transform;
@@ -123,7 +125,8 @@ export function useDaySwipe({ dayKey, daySlideDir, shouldReduceMotion, next, pre
       drag.lastTime = now;
     }
     if (shouldReduceMotion) return;
-    const offset = drag.base + dx * 0.65;
+    // Limit travel without a hard stop on wide screens.
+    const offset = drag.base + 125 * Math.tanh(dx / 180);
     drag.offset = (offset < 0 ? next : previous)
       ? offset
       : Math.sign(offset) * Math.min(44, Math.abs(offset) * 0.35);
@@ -138,6 +141,7 @@ export function useDaySwipe({ dayKey, daySlideDir, shouldReduceMotion, next, pre
   const onTouchEnd = (event: TouchEvent) => {
     const drag = gesture.current;
     if (!drag?.horizontal || !event.changedTouches.length) return onTouchCancel();
+    blockTapUntil.current = performance.now() + 350;
     const { clientX, clientY } = event.changedTouches[0];
     const now = performance.now();
     const direction = daySwipeDirection(clientX - drag.x, clientY - drag.y,
@@ -152,5 +156,11 @@ export function useDaySwipe({ dayKey, daySlideDir, shouldReduceMotion, next, pre
     move();
   };
 
-  return { stageRef, handlers: { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel } };
+  const onClickCapture = (event: MouseEvent) => {
+    if (event.detail === 0 || performance.now() >= blockTapUntil.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  return { stageRef, handlers: { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, onClickCapture } };
 }

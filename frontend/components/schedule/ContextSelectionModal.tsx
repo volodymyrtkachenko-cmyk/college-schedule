@@ -4,6 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReferenceRecord } from "../../lib/api";
 import { getGroupCourse } from "../../lib/groupInfo";
 import { filterAndRankEntities, getGroupSearchBadge } from "../../lib/quickJump";
+import { favoritesKey, isFavorite, parseFavorites, toggleFavorite } from "../../lib/schedule/favorites";
+import { readStoredItem } from "../../lib/browserStorage";
+import { useToast } from "../ToastProvider";
 import { RecentSelectionsChips } from "../RecentSelectionsChips";
 import { AppDialog } from "../ui/AppDialog";
 import { CheckIcon, CloseIcon } from "../ui/Icons";
@@ -19,6 +22,7 @@ interface ContextSelectionModalProps {
   recentGroupIds: number[];
   recentTeacherIds: number[];
   onClose: () => void;
+  onFavorite: (target: { mode: "student" | "teacher"; id: number; label: string }) => void;
   onSelect: (tab: "student" | "teacher", id: number) => void;
 }
 
@@ -34,12 +38,39 @@ export function ContextSelectionModal({
   recentTeacherIds,
   onClose,
   onSelect,
+  onFavorite,
 }: ContextSelectionModalProps) {
   const [modalTab, setModalTab] = useState<"student" | "teacher">(mode);
   const [tabSlideDir, setTabSlideDir] = useState<"next" | "prev" | null>(null);
   const [modalSearch, setModalSearch] = useState("");
   const [modalCourseFilter, setModalCourseFilter] = useState<number | null>(null);
   const [modalHighlightedIndex, setModalHighlightedIndex] = useState(0);
+  const { showToast } = useToast();
+  const [favorites, setFavorites] = useState(() => parseFavorites(readStoredItem(favoritesKey)));
+  const shortcuts = useMemo(() => favorites.flatMap(item => {
+    const directory = item.mode === "student" ? groups : teachers;
+    const match = directory.find(option => option.id === item.id);
+    return match ? [{ ...item, label: match.name }] : [];
+  }), [favorites, groups, teachers]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const sync = () => setFavorites(parseFavorites(readStoredItem(favoritesKey)));
+    sync();
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [isOpen]);
+
+  function star(id: number) {
+    const next = toggleFavorite(favorites, modalTab, id);
+    try {
+      window.localStorage.setItem(favoritesKey, JSON.stringify(next));
+      setFavorites(next);
+    } catch {
+      showToast("Браузер не дозволив зберегти обране.", "info");
+    }
+  }
+
   const searchInputRef = useRef<HTMLInputElement>(null);
   const courseFilterInnerRef = useRef<HTMLDivElement>(null);
 
@@ -186,10 +217,6 @@ export function ContextSelectionModal({
                     e.preventDefault();
                     const chosen = filteredModalOptions[modalHighlightedIndex] ?? filteredModalOptions[0];
                     if (chosen) handleSelectOption(modalTab, chosen.id);
-                  } else if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-                    e.preventDefault();
-                    setModalTab((prev) => (prev === "student" ? "teacher" : "student"));
-                    setModalCourseFilter(null);
                   }
                 }}
                 placeholder={modalTab === "student" ? "Пошук групи, шифру (КІ-24) або курсу..." : "Пошук викладача..."}
@@ -245,8 +272,20 @@ export function ContextSelectionModal({
               </div>
             </div>
 
-            {/* Recent selections */}
-            {!modalSearch.trim() && (
+            {!modalSearch.trim() && shortcuts.length > 0 && (
+              <div role="group" aria-label="Обране" className="mt-2 flex shrink-0 items-center gap-1.5 overflow-x-auto pb-1">
+                <span className="text-xs text-sys-text-secondary">Обране</span>
+                {shortcuts.map(item => (
+                  <button key={item.mode + item.id} type="button"
+                    aria-label={`Відкрити обране · ${item.label}`}
+                    onClick={() => { onFavorite(item); onClose(); }}
+                    className="min-h-10 max-w-[80%] shrink-0 truncate rounded-xl bg-sys-accent/10 px-3 text-xs font-semibold text-sys-accent hover:bg-sys-accent/15">
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!modalSearch.trim() && !shortcuts.length && (
               <div className="shrink-0">
                 <RecentSelectionsChips
                   mode={modalTab}
@@ -261,7 +300,7 @@ export function ContextSelectionModal({
             {/* List of items */}
             <div className="relative mt-2.5 flex-1 min-h-0 flex flex-col">
               <div
-                role="listbox"
+                role="group" aria-label="Результати пошуку"
                 className="relative flex-1 min-h-0 overflow-y-auto overflow-x-clip [scrollbar-gutter:stable] overscroll-contain custom-scrollbar pr-1.5 pb-6"
               >
                 {(() => {
@@ -271,49 +310,58 @@ export function ContextSelectionModal({
                         const isSelected = modalTab === "student" ? opt.id === groupId : opt.id === teacherId;
                         const isHighlighted = idx === modalHighlightedIndex;
                         const groupBadge = modalTab === "student" ? getGroupSearchBadge(opt) : null;
+                        const starred = isFavorite(favorites, modalTab, opt.id);
+                        const starLabel = `${starred ? "Прибрати з обраного" : "Додати в обране"} · ${opt.name}`;
                         return (
-                          <button
-                            key={`${modalTab}-${opt.id}`}
-                            id={`context-modal-opt-${modalTab}-${opt.id}`}
-                            type="button"
-                            role="option"
-                            aria-selected={isSelected}
-                            onMouseEnter={() => setModalHighlightedIndex(idx)}
-                            onClick={() => handleSelectOption(modalTab, opt.id)}
-                            className={
-                              modalTab === "student"
-                                ? `w-full text-left px-3 py-2.5 rounded-xl text-xs transition-colors flex flex-col justify-between border ${
-                                    isSelected
-                                      ? "bg-sys-accent/15 text-sys-accent font-semibold border-sys-accent/50 shadow-xs"
-                                      : isHighlighted
-                                        ? "bg-sys-accent/10 text-sys-text-primary border-sys-accent/40"
-                                        : "bg-sys-bg/60 text-sys-text-primary border-sys-border/70 hover:bg-sys-bg hover:border-sys-accent/30"
-                                  }`
-                                : `w-full text-left px-3.5 py-2.5 rounded-xl text-sm transition-colors flex items-center justify-between border ${
-                                    isSelected
-                                      ? "bg-sys-accent/15 text-sys-accent font-semibold border-sys-accent/30"
-                                      : isHighlighted
-                                        ? "bg-sys-accent/10 text-sys-text-primary border-sys-accent/30"
-                                        : "border-transparent text-sys-text-primary hover:bg-sys-bg"
-                                  }`
-                            }
-                          >
-                            <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
-                              <span
-                                className={`font-bold text-sm leading-snug ${
-                                  modalTab === "teacher" ? "break-words text-left min-w-0" : "truncate"
-                                }`}
-                              >
-                                {opt.name}
-                              </span>
-                              {isSelected && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-sys-accent" />}
-                            </div>
-                            {groupBadge && groupBadge !== opt.name && (
-                              <span className="mt-0.5 text-[10px] text-sys-text-muted line-clamp-2 leading-tight break-words block">
-                                {groupBadge}
-                              </span>
-                            )}
-                          </button>
+                          <div key={`${modalTab}-${opt.id}`} className="relative flex min-w-0">
+                            <button
+                              id={`context-modal-opt-${modalTab}-${opt.id}`}
+                              type="button"
+                              aria-pressed={isSelected && modalTab === mode}
+                              onMouseEnter={() => setModalHighlightedIndex(idx)}
+                              onClick={() => handleSelectOption(modalTab, opt.id)}
+                              className={
+                                modalTab === "student"
+                                  ? `min-w-0 w-full text-left pl-2.5 pr-10 py-2.5 rounded-xl text-xs transition-colors flex flex-col justify-between border ${
+                                      isSelected
+                                        ? "bg-sys-accent/15 text-sys-accent font-semibold border-sys-accent/50 shadow-xs"
+                                        : isHighlighted
+                                          ? "bg-sys-accent/10 text-sys-text-primary border-sys-accent/40"
+                                          : "bg-sys-bg/60 text-sys-text-primary border-sys-border/70 hover:bg-sys-bg hover:border-sys-accent/30"
+                                    }`
+                                  : `min-w-0 w-full text-left pl-3 pr-10 py-2.5 rounded-xl text-sm transition-colors flex items-center justify-between border ${
+                                      isSelected
+                                        ? "bg-sys-accent/15 text-sys-accent font-semibold border-sys-accent/30"
+                                        : isHighlighted
+                                          ? "bg-sys-accent/10 text-sys-text-primary border-sys-accent/30"
+                                          : "border-transparent text-sys-text-primary hover:bg-sys-bg"
+                                    }`
+                              }
+                            >
+                              <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
+                                <span
+                                  className={`font-bold text-sm leading-snug ${
+                                    modalTab === "teacher" ? "[overflow-wrap:anywhere] text-left min-w-0" : "[overflow-wrap:anywhere]"
+                                  }`}
+                                >
+                                  {opt.name}
+                                </span>
+                                {isSelected && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-sys-accent" />}
+                              </div>
+                              {groupBadge && groupBadge !== opt.name && (
+                                <span className="mt-0.5 text-[10px] text-sys-text-muted line-clamp-2 leading-tight break-words block">
+                                  {groupBadge}
+                                </span>
+                              )}
+                            </button>
+                            <button type="button" onClick={() => star(opt.id)} aria-label={starLabel} title={starLabel}
+                              aria-pressed={starred}
+                              className={`absolute inset-y-0 right-0 grid w-10 place-items-center rounded-xl hover:bg-sys-accent/10 ${starred ? "text-sys-accent" : "text-sys-text-secondary"}`}>
+                              <svg aria-hidden="true" className="size-[18px]" viewBox="0 0 24 24" fill={starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+                                <path d="m12 2 3 6.3 7 .95-5 4.9 1.2 7L12 18l-6.2 3.15 1.2-7-5-4.9 7-.95Z" />
+                              </svg>
+                            </button>
+                          </div>
                         );
                       })}
                       {filteredModalOptions.length === 0 && (
@@ -325,7 +373,7 @@ export function ContextSelectionModal({
                   );
 
                   const listGridClass =
-                    modalTab === "student" ? "grid grid-cols-2 sm:grid-cols-3 gap-2 content-start" : "space-y-1";
+                    modalTab === "student" ? "grid grid-cols-2 gap-2 content-start" : "space-y-1";
 
                   return (
                     <div

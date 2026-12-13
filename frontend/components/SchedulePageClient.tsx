@@ -22,12 +22,10 @@ import { useToast } from "./ToastProvider";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { getCalendarWeekdayMon0 } from "../lib/calendarDate";
 import { lessonKey } from "../lib/schedule/dayHelpers";
+import { WeekChanges } from "./schedule/WeekChanges";
 import { StudyHub } from "./schedule/StudyHub";
 import { LessonJump } from "./schedule/DayTimeline";
 import { ScheduleActions, type ScheduleTool } from "./schedule/ScheduleActions";
-import { DesktopFocusDaySwitcher } from "./schedule/DesktopFocusDaySwitcher";
-import { DesktopScheduleSidebar } from "./schedule/DesktopScheduleSidebar";
-import { DesktopToolbar } from "./schedule/DesktopToolbar";
 import { MobileChrome } from "./schedule/MobileChrome";
 import { ScheduleErrorState, ScheduleLoadingSkeleton } from "./schedule/ScheduleStateCards";
 import { useKeyboardScheduleNav } from "./schedule/useKeyboardScheduleNav";
@@ -38,6 +36,9 @@ const ScheduleToolsDialog = dynamic(() => import("./schedule/ScheduleToolsDialog
 const DayPager = dynamic(() => import("./DayPager").then((m) => m.DayPager));
 const MobileWeekDaysStrip = dynamic(() => import("./MobileWeekDaysStrip").then((m) => m.MobileWeekDaysStrip));
 const ScheduleWeekGrid = dynamic(() => import("./ScheduleWeekGrid").then((m) => m.ScheduleWeekGrid));
+const DesktopScheduleSidebar = dynamic(() => import("./schedule/DesktopScheduleSidebar").then(m => m.DesktopScheduleSidebar), { ssr: false });
+const DesktopFocusDaySwitcher = dynamic(() => import("./schedule/DesktopFocusDaySwitcher").then(m => m.DesktopFocusDaySwitcher), { ssr: false });
+const DesktopToolbar = dynamic(() => import("./schedule/DesktopToolbar").then(m => m.DesktopToolbar), { ssr: false });
 const DesktopWeekHeaderBar = dynamic(() => import("./schedule/DesktopWeekHeaderBar").then((m) => m.DesktopWeekHeaderBar));
 const ContextSelectionModal = dynamic(() => import("./schedule/ContextSelectionModal").then((m) => m.ContextSelectionModal), { ssr: false });
 const WeekTypeBottomSheet = dynamic(() => import("./schedule/WeekTypeBottomSheet").then((m) => m.WeekTypeBottomSheet), { ssr: false });
@@ -96,7 +97,7 @@ export function SchedulePageClient({
   const { showToast: setToast } = useToast();
   const { isTeacherUnlocked } = useTeacherAccess();
 
-  const showDesktop = !isMounted || isDesktop;
+  const showDesktop = isMounted && isDesktop;
   const showMobile = !isMounted || !isDesktop;
   const isPrivilegedUser = Boolean(user && canAccessAdmin(user));
 
@@ -115,6 +116,7 @@ export function SchedulePageClient({
     setGroupId,
     today,
     week,
+    verifiedWeek,
     semesterStart,
     loading,
     isUsingFallbackCache,
@@ -412,6 +414,8 @@ export function SchedulePageClient({
   } : undefined;
 
   return (
+    <WeekChanges mode={mode} target={hubTarget} start={weekStartStr}
+      days={toolsEnabled && !effectiveLoading && (isDesktop || sel.mobileTab === "schedule") ? verifiedWeek : null}>
     <div className="min-h-dvh bg-transparent pb-6 text-sys-text-primary md:pb-8">
       <div>
           {!effectiveLoading && !error && week.length > 0 && (
@@ -482,6 +486,7 @@ export function SchedulePageClient({
               recentTeacherIds={sel.recentTeacherIds}
               onClose={() => setContextModalOpen(false)}
               onSelect={sel.handleSelectContextOption}
+              onFavorite={sel.handleQuickJump}
             />
           )}
 
@@ -947,5 +952,6 @@ export function SchedulePageClient({
         </nav>
       )}
     </div>
+    </WeekChanges>
   );
 }

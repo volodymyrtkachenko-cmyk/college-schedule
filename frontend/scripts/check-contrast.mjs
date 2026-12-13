@@ -270,6 +270,7 @@ function auditLegacyClasses() {
     "components/schedule/DesktopFocusDaySwitcher.tsx",
     "components/schedule/DesktopDaySelector.tsx",
     "components/schedule/DayTimeline.tsx",
+    "components/schedule/WeekChanges.tsx",
     "components/schedule/PublicWeek.tsx",
     "components/schedule/DayLoad.tsx",
     "components/schedule/StudyHub.tsx",

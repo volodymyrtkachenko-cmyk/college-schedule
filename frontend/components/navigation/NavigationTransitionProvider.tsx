@@ -19,7 +19,6 @@ import {
   writeCacheSnapshot,
 } from "@/lib/cacheSnapshot";
 import {
-  CORE_PREFETCH_ROUTES,
   getRouteDirection,
   isModifiedMouseClick,
   normalizeRoutePath,
@@ -130,6 +129,7 @@ export function NavigationTransitionProvider({
 
   const prefetchRoute = useCallback(
     (href: string) => {
+      if (shouldSkipBackgroundWarmup()) return;
       const targetPath = normalizeRoutePath(href);
       const now = Date.now();
       const last = prefetchedAtRef.current.get(href) ?? 0;
@@ -145,60 +145,6 @@ export function NavigationTransitionProvider({
     },
     [router],
   );
-
-  // Keep core routes (/ and /settings + active mode query & public subpages) warm in Next.js Router Cache
-  useEffect(() => {
-    if (shouldSkipBackgroundWarmup()) return;
-
-    const warmCoreRoutes = () => {
-      const now = Date.now();
-      let storedMode: string | null = null;
-      try {
-        storedMode = window.localStorage.getItem("schedule:mode");
-      } catch {}
-      const activeSettingsRoute =
-        storedMode === "teacher" ? "/settings?mode=teacher" : "/settings?mode=student";
-      const targets = [...CORE_PREFETCH_ROUTES, activeSettingsRoute];
-
-      for (const route of targets) {
-        if (normalizeRoutePath(route) === normalizeRoutePath(pathname)) continue;
-        const last = prefetchedAtRef.current.get(route) ?? 0;
-        if (now - last > PREFETCH_TTL_MS) {
-          prefetchedAtRef.current.set(route, now);
-          try {
-            router.prefetch(route);
-          } catch {
-            // Ignore
-          }
-        }
-      }
-    };
-
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
-        warmCoreRoutes();
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibility);
-
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-
-    if (typeof win.requestIdleCallback === "function") {
-      const id = win.requestIdleCallback(warmCoreRoutes, { timeout: 850 });
-      return () => {
-        document.removeEventListener("visibilitychange", handleVisibility);
-        win.cancelIdleCallback?.(id);
-      };
-    }
-    const timer = window.setTimeout(warmCoreRoutes, 350);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibility);
-      window.clearTimeout(timer);
-    };
-  }, [pathname, router]);
 
   const navigateWithTransition = useCallback(
     (href: string, options?: NavigateOptions) => {
@@ -328,7 +274,7 @@ export const TransitionLink = React.forwardRef<HTMLAnchorElement, TransitionLink
       href,
       replace,
       scroll,
-      prefetch = true,
+      prefetch = false,
       onClick,
       onMouseEnter,
       onFocus,

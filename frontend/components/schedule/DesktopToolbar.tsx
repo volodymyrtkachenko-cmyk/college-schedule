@@ -223,6 +223,7 @@ export function DesktopToolbar({
             <button
               type="button"
               disabled={view === "today" ? !canNavigatePrevDay : !canNavigatePrevWeek}
+              data-week-offset={view === "week" ? -1 : undefined}
               onClick={onPrevPeriod}
               aria-label="Попередній період"
               title="Попередній період"
@@ -269,6 +270,7 @@ export function DesktopToolbar({
             <button
               type="button"
               disabled={view === "today" ? !canNavigateNextDay : !canNavigateNextWeek}
+              data-week-offset={view === "week" ? 1 : undefined}
               onClick={onNextPeriod}
               aria-label="Наступний період"
               title="Наступний період"

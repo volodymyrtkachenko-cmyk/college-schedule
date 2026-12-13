@@ -136,19 +136,19 @@ export function PermanentScheduleEditor() {
         setVersions(vList);
         setGroups(gList);
         setTeachers(tList);
-        if (!selectedVersionId && vList.length > 0) {
+        if (vList.length > 0) {
           const todayStr = formatKyivDateIso();
           const currentValidV = vList.find(
             (v) => v.is_active && v.valid_from <= todayStr && v.valid_until >= todayStr
           );
           const activeV = currentValidV || vList.find((v) => v.is_active) || vList[0];
-          setSelectedVersionId(activeV.id);
+          setSelectedVersionId(previous => previous ?? activeV.id);
         }
-        if (!groupId && gList.length > 0 && initialMode === "student") {
-          setGroupId(gList[0].id);
+        if (gList.length > 0 && initialMode === "student") {
+          setGroupId(previous => previous ?? gList[0].id);
         }
-        if (!teacherId && tList.length > 0 && initialMode === "teacher") {
-          setTeacherId(tList[0].id);
+        if (tList.length > 0 && initialMode === "teacher") {
+          setTeacherId(previous => previous ?? tList[0].id);
         }
       })
       .catch((e) => {
@@ -157,15 +157,18 @@ export function PermanentScheduleEditor() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialMode]);
 
-  // Fetch template data
-  const loadTemplate = async () => {
+  const templateRequest = useRef<symbol | null>(null);
+  const hasTemplate = useRef(false);
+  const loadTemplate = useCallback(async () => {
+    const request = Symbol();
+    templateRequest.current = request;
     if (!selectedVersionId) return;
     if (mode === "student" && !groupId) return;
     if (mode === "teacher" && !teacherId) return;
 
-    if (!templateData) {
+    if (!hasTemplate.current) {
       setLoading(true);
     } else {
       setIsFetching(true);
@@ -178,20 +181,24 @@ export function PermanentScheduleEditor() {
         group_id: mode === "student" ? (groupId ?? undefined) : undefined,
         teacher_id: mode === "teacher" ? (teacherId ?? undefined) : undefined,
       });
+      if (request !== templateRequest.current) return;
+      hasTemplate.current = true;
       setTemplateData(data);
-    } catch (e: any) {
+    } catch (e) {
+      if (request !== templateRequest.current) return;
       setError(e instanceof Error ? e.message : "Помилка завантаження постійного розкладу.");
     } finally {
-      setLoading(false);
-      setIsFetching(false);
-    }
-  };
-
-  useEffect(() => {
-    if (selectedVersionId && ((mode === "student" && groupId) || (mode === "teacher" && teacherId))) {
-      void loadTemplate();
+      if (request === templateRequest.current) {
+        setLoading(false);
+        setIsFetching(false);
+      }
     }
   }, [selectedVersionId, weekType, mode, groupId, teacherId]);
+
+  useEffect(() => {
+    void loadTemplate();
+    return () => { templateRequest.current = null; };
+  }, [loadTemplate]);
 
   // Auto-scroll down on mobile when template is loaded with a selected group or teacher
   const hasAutoScrolled = useRef(false);
@@ -277,8 +284,8 @@ export function PermanentScheduleEditor() {
     }
   };
 
-  const handleDelete = async (lesson: Lesson) => {
-    if (!confirm(`Видалити «${lesson.subject_name}» з постійного розкладу?`)) return;
+  const handleDelete = async (lesson: Lesson, confirmed = false) => {
+    if (!confirmed && !confirm(`Видалити «${lesson.subject_name}» з постійного розкладу?`)) return;
     try {
       const res = await api.template.deleteLesson(lesson.id);
       setToast("Пару видалено з постійного розкладу.", "success");
@@ -287,6 +294,7 @@ export function PermanentScheduleEditor() {
       }
       await loadTemplate();
     } catch (e: any) {
+      if (confirmed) throw e;
       setToast(e instanceof Error ? e.message : "Помилка видалення", "error");
     }
   };
@@ -1069,8 +1077,9 @@ export function PermanentScheduleEditor() {
           initialWeekType={weekType}
           onClose={() => setEditor(null)}
           onSave={handleCreateOrUpdate}
-          onDelete={editor.lesson ? () => handleDelete(editor.lesson!) : undefined}
-          isTemplate={true}
+          onDelete={editor.lesson ? () => handleDelete(editor.lesson!, true) : undefined}
+          initialDay={editor.day_of_week}
+          initialLessonNumber={editor.lesson_number}
         />
       )}
 
