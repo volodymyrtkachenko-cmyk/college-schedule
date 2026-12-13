@@ -10,6 +10,7 @@ import { useTeacherAccess } from "../lib/useTeacherAccess";
 import { useUserSettings } from "../lib/useUserSettings";
 import { QuickJumpTarget, parseLessonTeachers, parseLessonGroups } from "../lib/quickJump";
 import type { SubjectHubTarget } from "../lib/schedule";
+import { shortSubject } from "../lib/schedule/cardDisplay";
 import { inferSubgroup, isScheduled, lessonKey, parseLessonMinutes } from "../lib/schedule/dayHelpers";
 import { DEFAULT_LESSON_TIMES } from "../lib/constants/lessons";
 import { useViewportTier } from "../lib/useViewportTier";
@@ -150,6 +151,8 @@ export const LessonCard = memo(function LessonCard({
     </button>
   );
   const isEvent = Boolean(lesson.event_type || lesson.event_id);
+  const { settings, updateSetting } = useUserSettings();
+  const cards = canEdit || scheduleMode === "admin" ? null : settings.cards;
   const canEditAction = canEdit && !lesson.is_cancelled;
   const canMove = canEditAction && !!onMoveSelect;
   const canOpenSubjectHub = Boolean(
@@ -172,9 +175,11 @@ export const LessonCard = memo(function LessonCard({
     },
     [onOpenSubjectHub, lesson, scheduleMode, currentTeacherId, currentTeacherName]
   );
+  const subjectLabel = cards?.abbreviate && canOpenSubjectHub ? shortSubject(lesson.subject_name) : lesson.subject_name;
+  const fullTitle = subjectLabel !== lesson.subject_name ? lesson.subject_name : undefined;
   const renderSubjectTitle = (sizeClasses: string, titleAttr?: string) => (
     <h3
-      title={titleAttr}
+      title={fullTitle ?? titleAttr}
       className={`${sizeClasses} min-w-0 [overflow-wrap:anywhere] [text-wrap:pretty] ${
         lesson.is_cancelled ? "line-through text-sys-text-muted" : "text-sys-text-subject"
       }`}
@@ -184,11 +189,12 @@ export const LessonCard = memo(function LessonCard({
           type="button"
           onFocus={warmSubjectDetails}
           onPointerDown={warmSubjectDetails}
+          aria-label={fullTitle}
           onClick={handleSubjectClick}
           aria-haspopup="dialog"
           className="max-w-full [overflow-wrap:anywhere] text-left cursor-pointer hover:text-sys-accent hover:underline decoration-sys-accent/45 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sys-accent/70 rounded-sm transition-colors"
         >
-          {lesson.subject_name}
+          {subjectLabel}
         </button>
       ) : (
         lesson.subject_name
@@ -206,7 +212,6 @@ export const LessonCard = memo(function LessonCard({
     if (!noteModalMounted) setNoteModalMounted(true);
     if (lastNoteModalMode !== noteModalMode) setLastNoteModalMode(noteModalMode);
   }
-  const { settings, updateSetting } = useUserSettings();
   const showHw = settings.showHomeworkBadges;
   const selectedSubgroup = settings.defaultSubgroup;
 
@@ -508,6 +513,9 @@ export const LessonCard = memo(function LessonCard({
 
   return (
     <article
+      data-density={cards?.size}
+      data-finished={cards?.dimPast && nowState && targetDate && isScheduled(lesson) &&
+        (nowState.dateIso > targetDate || (isTodayTarget && endMin !== null && nowState.minutes >= endMin)) || undefined}
       data-lesson-key={isDay && targetDate ? lessonKey(targetDate, lesson) : undefined}
       tabIndex={isDay ? -1 : undefined}
       data-changed={(lesson.is_replacement && !lesson.is_cancelled) || undefined}
@@ -636,7 +644,7 @@ export const LessonCard = memo(function LessonCard({
                 onToggleHw={toggleHw}
               />
             )}
-            {visibleNoteText && (
+            {!cards?.hideNotes && visibleNoteText && (
               <p className="text-xs text-sys-text-secondary italic [overflow-wrap:anywhere]">{visibleNoteText}</p>
             )}
           </div>
@@ -754,7 +762,7 @@ export const LessonCard = memo(function LessonCard({
               />
             )}
 
-            {visibleNoteText && (
+            {!cards?.hideNotes && visibleNoteText && (
               <p className="mt-1 flex items-center gap-1.5 text-xs text-sys-text-secondary/90 [overflow-wrap:anywhere] italic border-t border-sys-border/20 pt-1">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-sys-text-muted">
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />

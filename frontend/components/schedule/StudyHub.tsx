@@ -9,6 +9,7 @@ import { pendingDeadlines, readPlan, type PlanItem } from "../../lib/schedule/st
 import { canNotify, readAlerts, refreshDeadlines } from "../../lib/schedule/deviceAlerts";
 import { BellIcon, BuildingIcon, ClipboardListIcon, UsersIcon, ChevronRightIcon, LightbulbIcon, CloseIcon, ShareUploadIcon } from "../ui/Icons";
 import { AppDialog } from "../ui/AppDialog";
+import { useLocalAlerts } from "./useLocalAlerts";
 import { useWeekChanges } from "./WeekChanges";
 import { DayTimeline } from "./DayTimeline";
 import { useToast } from "../ToastProvider";
@@ -50,6 +51,7 @@ export interface HubContext {
 }
 
 interface HubActions {
+  verifiedWeek: ScheduleResponse[] | null;
   onGuide: () => void;
   onShare?: () => void;
   onJump?: (key: string) => void;
@@ -57,7 +59,7 @@ interface HubActions {
 
 const menuItem = "flex w-full items-center gap-3 px-3 min-h-12 rounded-xl text-sm font-medium hover:bg-sys-bg transition-colors";
 
-export function StudyHub({ onGuide, onShare, onJump, ...props }: HubContext & HubActions) {
+export function StudyHub({ verifiedWeek, onGuide, onShare, onJump, ...props }: HubContext & HubActions) {
   const history = useWeekChanges();
   const changesDescription = useId();
   const [open, setOpen] = useState(false);
@@ -75,6 +77,8 @@ export function StudyHub({ onGuide, onShare, onJump, ...props }: HubContext & Hu
     const today = formatKyivDateIso();
     return Array.from(new Set(dates.filter(d => d >= today))).sort().slice(0, 60);
   }, [entries, deadlines]);
+
+  useLocalAlerts(kind, target, verifiedWeek, days);
 
   useEffect(() => {
     if (!ready || !canNotify() || !readAlerts()?.due) return;

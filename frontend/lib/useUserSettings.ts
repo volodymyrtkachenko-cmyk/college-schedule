@@ -1,21 +1,25 @@
 "use client";
 
+import { type CardDisplay, parseCardDisplay } from "./schedule/cardDisplay";
 import { useSyncExternalStore, useCallback } from "react";
 import { recordHwBadgesClientState, recordSubgroupClientState } from "./classroomClientState";
 import { scheduleClassroomStatePush } from "./useClassroomSubmissions";
 
 export interface UserSettings {
+  cards: CardDisplay;
   showHomeworkBadges: boolean;
   defaultSubgroup: 1 | 2 | "all" | null; // 1, 2, "all" (обидві), or null (авто)
   defaultViewDesktop: "week" | "today";
 }
 
+const CARDS_KEY = "schedule:card-display:v1";
 const HW_BADGES_KEY = "schedule:show_hw_badges";
 const SUBGROUP_KEY = "schedule_selected_subgroup";
 const VIEW_DESKTOP_KEY = "schedule:default_view_desktop";
 const SETTINGS_CHANGE_EVENT = "schedule-settings-change";
 
 const DEFAULT_SERVER_SETTINGS: UserSettings = {
+  cards: parseCardDisplay(null),
   showHomeworkBadges: true,
   defaultSubgroup: null,
   defaultViewDesktop: "today",
@@ -28,6 +32,9 @@ function readSettingsFromStorage(): UserSettings {
   if (typeof window === "undefined") {
     return DEFAULT_SERVER_SETTINGS;
   }
+
+  let cards = DEFAULT_SERVER_SETTINGS.cards;
+  try { cards = parseCardDisplay(localStorage.getItem(CARDS_KEY)); } catch {}
 
   let showHomeworkBadges = true;
   try {
@@ -54,6 +61,7 @@ function readSettingsFromStorage(): UserSettings {
   } catch {}
 
   return {
+    cards,
     showHomeworkBadges,
     defaultSubgroup,
     defaultViewDesktop,
@@ -76,6 +84,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("storage", (e: StorageEvent) => {
     if (
       e.key === null ||
+      e.key === CARDS_KEY ||
       e.key === HW_BADGES_KEY ||
       e.key === SUBGROUP_KEY ||
       e.key === VIEW_DESKTOP_KEY
@@ -111,7 +120,9 @@ export function useUserSettings() {
 
   const updateSetting = useCallback(<K extends keyof UserSettings>(key: K, value: UserSettings[K]) => {
     try {
-      if (key === "showHomeworkBadges") {
+      if (key === "cards") {
+        localStorage.setItem(CARDS_KEY, JSON.stringify(value));
+      } else if (key === "showHomeworkBadges") {
         localStorage.setItem(HW_BADGES_KEY, String(value));
         recordHwBadgesClientState(localStorage, Boolean(value));
         scheduleClassroomStatePush();

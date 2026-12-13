@@ -132,3 +132,38 @@ async def test_alerts_include_short_days_and_both_teachers(monkeypatch):
     device = PushDevice(history={}, preferences={"minutes": 10, "changes": False, "deadlines": []})
     for schedule in by_scope.values():
         assert "10:00" in push.evaluate(device, today, dates, schedule)[1]
+
+
+def test_quiet_hours_and_subgroup_changes_do_not_duplicate():
+    day = "2026-12-08"
+    now = datetime(2026, 12, 8, 12, 1, tzinfo=KYIV_TZ)
+    prefs = {"minutes": 0, "changes": True, "subgroup": 2, "quiet": [1320, 420], "deadlines": []}
+    device = PushDevice(history={}, preferences=prefs, scope="group:4")
+
+    def check(number=2, teachers="А / Б", rooms="105 / 204", hour=12):
+        rows = {day: [(number, "14:00-15:20", "Мова", teachers, rooms, 4, False, None, 3, rooms, "111", "222")]}
+        device.history, body = push.evaluate(device, now.replace(hour=hour), [day], rows)
+        return body
+
+    assert not check()
+    assert not check(teachers="В / Б", rooms="103 / 204")
+    assert not check(rooms="105 / 206", hour=22)
+    assert not check(rooms="105 / 206", hour=6)
+    assert "№2 змінено" in check(rooms="105 / 206", hour=7)
+    assert not check(rooms="105 / 206")
+    moved = check(number=3)
+    assert "Перенесено 08.12 · №2 → 08.12 · №3" in moved and "додано" not in moved
+    device.history, body = push.evaluate(device, now, [day], {})
+    assert "№3 прибрано" in body
+    assert not push.evaluate(device, now, [day], {})[1]
+
+
+def test_alert_preferences_validate_minutes():
+    from app.schemas.push import Preferences
+
+    prefs = dict(minutes=15, changes=True, deadlines=[])
+    for invalid in ({"quiet": [0, 0]}, {"quiet": [-1, 9]}, {"quiet": [11, 1440]}, {"subgroup": 3}):
+        with pytest.raises(ValidationError):
+            Preferences(**prefs, **invalid)
+    assert push.in_quiet_hours(60, (60, 120))
+    assert not push.in_quiet_hours(120, (60, 120))

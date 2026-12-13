@@ -58,6 +58,8 @@ async def register(db, data: PushRegistration):
         db.add(device)
     if device.scope != scope:
         device.history = {}
+    elif (device.preferences or {}).get("subgroup") != data.preferences.subgroup:
+        device.history = {k: v for k, v in device.history.items() if k not in ("days", "slots", "classes")}
     device.scope = scope
     device.preferences = data.preferences.model_dump(mode="json")
     device.subscription = encrypt_token(data.subscription.model_dump_json())
@@ -97,11 +99,63 @@ async def read_schedule(db, today: date):
                     continue
                 time = item.time or "-".join(bells.get(item.lesson_number, ()))
                 row = (item.lesson_number, time, item.subject_name, item.teacher_name,
-                       item.room, item.group_id, item.is_replacement, item.event_title)
+                       item.room, item.group_id, item.is_replacement, item.event_title,
+                       item.second_teacher_id, item.room,
+                       getattr(item, "teacher_room", None), getattr(item, "second_teacher_room", None))
                 by_scope[f"group:{item.group_id}"][iso].append(row)
                 for teacher in {item.teacher_id, item.second_teacher_id} - {None}:
                     by_scope[f"teacher:{teacher}"][iso].append(row)
     return dates, by_scope
+
+
+def for_subgroup(row, subgroup):
+    if len(row) < 12:
+        return row
+    number, time, subject, teachers, room, group_id, replacement, event, second, override, first_room, second_room = row
+    names = re.split(r"\s*[,/]\s*", teachers or "")
+    if not subgroup or not (second or len(names) == 2):
+        return row
+    index = subgroup - 1
+    rooms = re.split(r"\s*[,/;]\s*", re.sub(r"https?://\S+", "", override or room or "").strip())
+    location = rooms[index if len(rooms) > 1 else 0] or (first_room, second_room)[index]
+    # A generic replacement flag can describe only the other half of the class.
+    return number, time, subject, names[index] if index < len(names) else "", location, group_id, event
+
+
+def in_quiet_hours(minute, interval):
+    if not interval:
+        return False
+    start, end = interval
+    return start <= minute < end if start < end else minute >= start or minute < end
+
+
+def schedule_changes(previous, current, before, after):
+    """Only pair unambiguous moves within the overlapping delivery window."""
+    changed = [(day, number) for day in current if day in previous
+               for number in sorted(previous[day].keys() | current[day].keys(), key=int)
+               if previous[day].get(number) != current[day].get(number)]
+    gone, added = defaultdict(list), defaultdict(list)
+    for day, number in changed:
+        if number not in current[day] and number in before.get(day, {}):
+            gone[before[day][number]].append((day, number))
+        if number not in previous[day]:
+            added[after[day][number]].append((day, number))
+
+    def label(slot):
+        day, number = slot
+        return date.fromisoformat(day).strftime("%d.%m") + f" · №{number}"
+
+    paired = set()
+    for identity, old in gone.items():
+        new = added[identity]
+        if len(old) == len(new) == 1:
+            paired.update([old[0], new[0]])
+            yield f"Перенесено {label(old[0])} → {label(new[0])}."
+    for day, number in changed:
+        if (day, number) in paired:
+            continue
+        action = "додано" if number not in previous[day] else "прибрано" if number not in current[day] else "змінено"
+        yield f"{label((day, number))} {action}."
 
 
 def evaluate(device: PushDevice, now: datetime, dates: list[str], timetable: dict):
@@ -109,15 +163,26 @@ def evaluate(device: PushDevice, now: datetime, dates: list[str], timetable: dic
     prefs = device.preferences
     today = now.date().isoformat()
     minute = now.hour * 60 + now.minute
-    previous = device.history.get("days", {})
-    days = {day: digest(json.dumps(sorted(timetable.get(day, []), key=str))) for day in dates}
+    if in_quiet_hours(minute, prefs.get("quiet")):
+        # Keep the last delivered baseline so overnight changes are summarized in the morning.
+        return device.history, ""
+    subgroup = prefs.get("subgroup") if (device.scope or "").startswith("group:") else None
+    previous = device.history.get("slots", {})
+    slots, classes = {}, {}
     sent = set(device.history.get("sent", [])) if device.history.get("date") == today else set()
     messages = []
+    for day in dates:
+        by_number = defaultdict(list)
+        for row in timetable.get(day, []):
+            by_number[str(row[0])].append(for_subgroup(row, subgroup))
+        slots[day] = {number: digest(json.dumps(sorted(rows, key=str))) for number, rows in by_number.items()}
+        # Keep only hashes of class identities, independent of room and time.
+        classes[day] = {
+            number: digest(json.dumps(sorted([(r[2:4], r[5:6]) for r in rows], key=str)))
+            for number, rows in by_number.items()
+        }
     if prefs["changes"]:
-        changed = [day for day in dates if day in previous and previous[day] != days[day]]
-        if changed:
-            labels = ", ".join(date.fromisoformat(d).strftime("%d.%m") for d in changed)
-            messages.append(f"Оновлено розклад на {labels}.")
+        messages.extend(schedule_changes(previous, slots, device.history.get("classes", {}), classes))
     lead = prefs["minutes"]
     for number, time, *_ in timetable.get(today, []):
         match = re.match(r"^(\d{1,2}):(\d{2})", time)
@@ -132,7 +197,7 @@ def evaluate(device: PushDevice, now: datetime, dates: list[str], timetable: dic
     if today in prefs["deadlines"] and 540 <= minute < 1080 and "due" not in sent:
         sent.add("due")
         messages.append("На сьогодні є завдання. Перевірте свій план.")
-    history = {"days": days, "date": today, "sent": sorted(sent)}
+    history = {"classes": classes, "slots": slots, "date": today, "sent": sorted(sent)}
     return history, " ".join(messages)
 
 

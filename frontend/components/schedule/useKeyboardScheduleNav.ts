@@ -7,6 +7,7 @@ interface UseKeyboardScheduleNavParams {
   mode?: "student" | "teacher";
   isAnyModalOpen: boolean;
   onOpenContextModal: () => void;
+  onFindLesson?: () => void;
   onJumpToToday: () => void;
   onViewChange: (nextView: "today" | "week") => void;
   onPrevDay: () => void;
@@ -28,6 +29,7 @@ export function useKeyboardScheduleNav({
   mode = "student",
   isAnyModalOpen,
   onOpenContextModal,
+  onFindLesson,
   onJumpToToday,
   onViewChange,
   onPrevDay,
@@ -40,6 +42,7 @@ export function useKeyboardScheduleNav({
     mode,
     isAnyModalOpen,
     onOpenContextModal,
+    onFindLesson,
     onJumpToToday,
     onViewChange,
     onPrevDay,
@@ -52,6 +55,7 @@ export function useKeyboardScheduleNav({
     mode,
     isAnyModalOpen,
     onOpenContextModal,
+    onFindLesson,
     onJumpToToday,
     onViewChange,
     onPrevDay,
@@ -69,6 +73,7 @@ export function useKeyboardScheduleNav({
         mode: curMode,
         isAnyModalOpen: modalOpen,
         onOpenContextModal: openContextModal,
+        onFindLesson: findLesson,
         onJumpToToday: jumpToToday,
         onViewChange: changeView,
         onPrevDay: prevDay,
@@ -79,9 +84,11 @@ export function useKeyboardScheduleNav({
 
       if (modalOpen || hasOpenModalInDom()) return;
 
-      if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
+      if (!e.altKey && (e.metaKey || e.ctrlKey) && (e.code === "KeyK" || e.key.toLowerCase() === "k")) {
+        if (e.shiftKey && !findLesson) return;
         e.preventDefault();
-        openContextModal();
+        if (e.shiftKey) findLesson?.();
+        else openContextModal();
         return;
       }
 

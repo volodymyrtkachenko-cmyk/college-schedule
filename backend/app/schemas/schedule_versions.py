@@ -51,6 +51,7 @@ class PublicationResponse(BaseModel):
     id: int
     version_id: int | None
     actor_id: int | None
+    actor_name: str | None = None
     timestamp: datetime
     scope_manifest: str
     is_reverted: bool

@@ -1,6 +1,6 @@
 import type { Lesson, ScheduleResponse } from "../api";
 import { formatLessonDetails } from "../format";
-import { parseLessonTeachers } from "../quickJump";
+import { convertEnToUkLayout, convertUkToEnLayout, looksLikeTypo, parseLessonTeachers } from "../quickJump";
 import { inferSubgroup, isChange } from "./dayHelpers";
 
 export interface Audience {
@@ -39,11 +39,20 @@ function normalized(value: string) {
 export type WeekFilter = "all" | "changes" | "events";
 
 export function filterWeek(entries: ReturnType<typeof weekEntries>, query: string, filter: WeekFilter) {
-  const words = normalized(query).split(/\s+/);
-  return entries.filter(({ lesson, title, secondary, place, date }) => {
+  const words = query.trim().split(/\s+/).filter(Boolean).map(word =>
+    Array.from(new Set([word, convertEnToUkLayout(word), convertUkToEnLayout(word)].map(normalized))).filter(Boolean)
+  );
+  const candidates = entries.filter(({ lesson }) => {
     if (filter === "changes" && !isChange(lesson)) return false;
     if (filter === "events" && !lesson.event_type) return false;
-    const text = normalized([title, secondary, place, lesson.teacher_name, lesson.group_name, lesson.time, date].join(" "));
-    return words.every(word => text.includes(word));
+    return true;
   });
+  if (!words.length) return candidates;
+  const matches = (typos: boolean) => candidates.filter(({ lesson, title, secondary, place, date }) => {
+    const text = normalized([title, secondary, place, lesson.teacher_name, lesson.group_name, lesson.time, date].join(" "));
+    return words.every(variants => variants.some(word => text.includes(word) ||
+      (typos && text.split(/[^a-zа-яіїєґ]+/i).some(candidate => looksLikeTypo(word, candidate)))));
+  });
+  const exact = matches(false);
+  return exact.length ? exact : matches(true);
 }

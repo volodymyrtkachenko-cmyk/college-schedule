@@ -4,6 +4,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, insert, update, delete, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from app.database import get_db
 from app.models.entities import ScheduleVersion, Schedule, User, SchedulePublication, ScheduleOverride
 from app.core.security import require_roles
@@ -192,7 +193,6 @@ async def revert_publication(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles("admin", "editor")),
 ):
-    from sqlalchemy.orm import selectinload
     from app.models.entities import (
         SchedulePublication,
         SchedulePublicationSnapshot,
@@ -349,7 +349,11 @@ async def get_publications(
         )
 
     publications = (await db.scalars(stmt)).all()
-    
+    ids = {p.actor_id for p in publications if p.actor_id is not None}
+    authors = {}
+    if ids and user.role == "admin":
+        authors = dict((await db.execute(select(User.id, User.name).where(User.id.in_(ids)))).all())
+
     result = []
     for p in publications:
         source = "manual"
@@ -365,6 +369,7 @@ async def get_publications(
                 id=p.id,
                 version_id=p.version_id,
                 actor_id=p.actor_id,
+                actor_name=authors.get(p.actor_id),
                 timestamp=p.timestamp,
                 scope_manifest=p.scope_manifest,
                 is_reverted=p.is_reverted,

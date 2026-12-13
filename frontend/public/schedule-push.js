@@ -1,3 +1,8 @@
+// Remove legacy shared response caches after moving authenticated reads to NetworkOnly.
+self.addEventListener("activate", event => {
+  event.waitUntil(Promise.all(["api-schedule", "api-classroom"].map(name => caches.delete(name))));
+});
+
 self.addEventListener("push", event => {
   if (!event.data) return;
   const { body, tag } = event.data.json();

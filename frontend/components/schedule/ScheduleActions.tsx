@@ -16,7 +16,7 @@ export function ScheduleActions({ date, onOpen, shareOnly, children }: Props) {
     <div className="flex shrink-0 items-center">
       {!shareOnly && (
         <button type="button" className={button} aria-label="Пошук у розкладі тижня"
-          title="Пошук у розкладі тижня" onClick={() => onOpen({ type: "find" })}>
+          title="Пошук у розкладі тижня · Ctrl/⌘ + Shift + K" aria-keyshortcuts="Control+Shift+K Meta+Shift+K" onClick={() => onOpen({ type: "find" })}>
           <SearchIcon className="size-[19px]" />
         </button>
       )}

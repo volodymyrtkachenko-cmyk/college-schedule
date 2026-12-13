@@ -327,6 +327,7 @@ export function SchedulePageClient({
   const toolsEnabled = !estimated && !error;
   const hub = useMemo(() => hubTarget ? (
     <StudyHub
+      verifiedWeek={verifiedWeek}
       key={mode + hubTarget}
       day={effectiveDay}
       week={week}
@@ -343,7 +344,7 @@ export function SchedulePageClient({
       onShare={toolsEnabled ? () => setTool({ type: "share", date: dayView ? effectiveDay.date : undefined }) : undefined}
     />
   ) : null, [
-    hubTarget, mode, effectiveDay, week, sel.currentName,
+    hubTarget, mode, effectiveDay, week, verifiedWeek, sel.currentName,
     groups, teachers, isLinked, hasGroupTaskAccess, allTasks, initialClassroomReady,
     toolsEnabled, dayView, setGuideHubOpen,
   ]);
@@ -376,6 +377,7 @@ export function SchedulePageClient({
       taskDetailOpen ||
       contextModalOpen,
     onOpenContextModal: () => setContextModalOpen(true),
+    onFindLesson: toolsEnabled ? () => setTool({ type: "find" }) : undefined,
     onJumpToToday: sel.handleJumpToToday,
     onViewChange: sel.handleViewChange,
     onPrevDay: sel.goToPrevDay,

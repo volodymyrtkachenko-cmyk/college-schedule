@@ -85,9 +85,10 @@ export function buildScheduleStorageKeys(params: {
   teacherId: number | null;
   dateKey: string;
   includeCancelled: boolean;
+  publicOnly?: boolean;
 }) {
   const { mode, groupId, teacherId, dateKey, includeCancelled } = params;
-  const authSig = getScheduleAuthSignature(mode, groupId);
+  const authSig = params.publicOnly ? "guest" : getScheduleAuthSignature(mode, groupId);
   const storageTier = authSig.startsWith("auth:") ? ":auth" : ":guest";
   const targetKey = mode === "student" ? `groupId:${groupId}` : `teacherId:${teacherId}`;
   const cancelSuffix = includeCancelled ? ":all" : "";
@@ -292,6 +293,23 @@ export function resolveCachedScheduleSnapshot(params: {
     includeCancelled,
   });
 
+  // A freshly downloaded public week may be newer than an old signed-in copy.
+  // Never prefer a public snapshot in the editor or while refreshing private data online.
+  if (!includeCancelled && keys.storageTier === ":auth" && typeof navigator !== "undefined" && !navigator.onLine) {
+    try {
+      const guest = keys.weekKey.replace(/:auth$/, ":guest");
+      const store = window.localStorage;
+      if (Number(store.getItem("schedule:fetched_at:" + guest)) > Number(store.getItem("schedule:fetched_at:" + keys.weekKey))) {
+        const rawJson = store.getItem(guest);
+        const week = rawJson && parseWeek(rawJson, dateKey);
+        if (rawJson && week) {
+          const todayIso = formatKyivDateIso();
+          const today = week.find(day => day.date === todayIso) ?? week[0];
+          return { keys, snapshot: { kind: "storage", today, week, rawJson } };
+        }
+      }
+    } catch { /* Storage is optional. */ }
+  }
   const memCached = memoryCache.get(keys.memKey);
   if (memCached) {
     return {

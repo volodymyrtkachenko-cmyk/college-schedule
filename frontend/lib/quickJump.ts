@@ -186,6 +186,20 @@ export function convertUkToEnLayout(input: string): string {
     .join("");
 }
 
+// Limit correction to one edit in a word. A near match for a room or group number is misleading.
+export function looksLikeTypo(query: string, word: string) {
+  if (query.length < 5 || Math.abs(query.length - word.length) > 1 ||
+      !/^[a-zа-яіїєґ]+$/i.test(query) || !/^[a-zа-яіїєґ]+$/i.test(word)) return false;
+  let i = 0;
+  while (i < query.length && query[i] === word[i]) i++;
+  if (query.length !== word.length) {
+    const [longer, shorter] = query.length > word.length ? [query, word] : [word, query];
+    return longer.slice(i + 1) === shorter.slice(i);
+  }
+  return query.slice(i + 1) === word.slice(i + 1) ||
+    (query[i] === word[i + 1] && query[i + 1] === word[i] && query.slice(i + 2) === word.slice(i + 2));
+}
+
 function normalizeCompact(value: string): string {
   return value.toLowerCase().replace(/[\s\-/.(),'"«»`’]+/g, "");
 }
@@ -339,6 +353,10 @@ export function filterAndRankEntities<
         }
       }
     }
+
+    if (!isGroupMode && !bestScore && compactVariants.some(q =>
+      primaryName.split(/[\s.]+/).some(word => looksLikeTypo(q, normalizeCompact(word)))
+    )) bestScore = 20;
 
     if (bestScore > 0) {
       scored.push({ item, score: bestScore, index });

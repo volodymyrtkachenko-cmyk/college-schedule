@@ -5,7 +5,7 @@ import type { Lesson, ScheduleResponse } from "../../lib/api";
 import { calendarDateIsoToUtcDate, UKR_DAY_MONTH_LONG_FMT, UKR_WEEKDAY_LONG_FMT } from "../../lib/date";
 import { buildTelegramShareText, formatLessonCount } from "../../lib/format";
 import { formatWeekShareText } from "../../lib/schedule";
-import { buildCalendar, downloadCalendar } from "../../lib/schedule/calendarExport";
+import { buildCalendar, calendarSubscription, downloadCalendar } from "../../lib/schedule/calendarExport";
 import { isChange, lessonKey, resolveScheduleOwnerLabel } from "../../lib/schedule/dayHelpers";
 import { filterWeek, weekEntries, type Audience, type WeekFilter } from "../../lib/schedule/planner";
 import { scheduleShareUrl } from "../../lib/schedule/shareLink";
@@ -48,7 +48,10 @@ function WeekFinder({ context, audience, onSelect }: Pick<Props, "context" | "au
       <div className="px-4 sm:px-5 pb-3 border-b border-sys-border">
         <label className="flex h-12 gap-2 items-center border border-sys-border bg-sys-bg focus-within:border-sys-accent rounded-xl px-3">
           <SearchIcon className="size-5 text-sys-text-secondary shrink-0" />
-          <input type="search" aria-label="Пошук занять" placeholder="Предмет, викладач, група, аудиторія"
+          <input ref={node => {
+            // Native showModal() selects the autofocus element after the dialog opens.
+            if (node) node.autofocus = matchMedia("(pointer: fine)").matches;
+          }} type="search" aria-label="Пошук занять" placeholder="Предмет, викладач, група, аудиторія"
             value={query} onChange={e => setQuery(e.target.value)}
             className="w-full min-w-0 bg-transparent text-base outline-none placeholder:text-sm placeholder:text-sys-text-muted" />
         </label>
@@ -111,6 +114,8 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
   const owner = resolveScheduleOwnerLabel(mode, groupName, teacherName, selected?.lessons ?? week[0]?.lessons);
   const shareUrl = scheduleShareUrl(mode, mode === "student" ? groupName : teacherName,
     selected?.date ?? week[0]?.date, wholeWeek);
+  const feed = calendarSubscription(mode, mode === "student" ? groupId : teacherId, subgroup);
+  const [copied, setCopied] = useState(false);
   const [manualCopy, setManualCopy] = useState(false);
   const options = { subgroup, currentTeacherId: teacherId };
   const calendar = useMemo(() => buildCalendar(selected ? [selected] : week, audience, reminder),
@@ -213,6 +218,27 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
           Завантажити календар (.ics)
         </button>
       </div>
+      {feed && (
+        <details className="mt-3 rounded-xl border border-sys-border px-3 text-sm">
+          <summary className="cursor-pointer py-3 font-semibold text-sys-accent">Підписатися на оновлення календаря</summary>
+          <p className="text-xs leading-relaxed text-sys-text-secondary">
+            {owner}{mode === "student" && subgroup ? " · " + subgroup + " підгр." : ""}. Попередній, поточний і наступний навчальні тижні.
+            Частоту оновлень визначає календар. Посилання на заняття та завдання не передаються.
+          </p>
+          <input readOnly value={feed} aria-label="Адреса підписки" onFocus={e => e.target.select()}
+            className="mt-3 w-full rounded-lg bg-sys-bg px-2 py-2 text-xs" />
+          <div className="my-2 flex flex-wrap gap-2">
+            <button type="button" className={shareButton + " px-3"} onClick={async () => {
+              try { await navigator.clipboard.writeText(feed); setCopied(true); }
+              catch { setError("Виділіть і скопіюйте адресу підписки вручну."); }
+            }}>{copied ? "Адресу скопійовано" : "Скопіювати адресу"}</button>
+            <a href={feed.replace(/^https?:/, "webcal:")} className={shareButton + " px-3"}>Apple Calendar</a>
+          </div>
+          <p className="pb-3 text-xs text-sys-text-secondary">
+            У Google Календарі на комп’ютері виберіть «Інші календарі» → «+» → «За URL-адресою» та вставте адресу.
+          </p>
+        </details>
+      )}
       {error && <p role="alert" className="mt-2 text-sm text-sys-status-dangerText">{error}</p>}
     </div>
   );

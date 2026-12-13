@@ -40,6 +40,15 @@ class Preferences(BaseModel):
     changes: bool
     minutes: Literal[0, 5, 10, 15, 30]
     deadlines: list[date] = Field(max_length=60)
+    subgroup: Literal[1, 2] | None = None
+    quiet: tuple[int, int] | None = None
+
+    @field_validator("quiet")
+    @classmethod
+    def validate_quiet(cls, interval):
+        if interval is not None and (interval[0] == interval[1] or any(not 0 <= minute < 1440 for minute in interval)):
+            raise ValueError("Невірний проміжок тиші")
+        return interval
 
 
 class PushRegistration(PushToken):

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { calendarDateIsoToUtcDate, formatKyivDateIso, UKR_DAY_MONTH_LONG_FMT } from "../../lib/date";
 import { formatPlural } from "../../lib/format";
 import { openTaskDetailModal } from "../../lib/schedule";
-import { checkPush, disableAlerts, enableAlerts, readAlerts } from "../../lib/schedule/deviceAlerts";
+import { checkPush, disableAlerts, enableAlerts, readAlerts, canNotifyLocally, enableLocalAlerts, type AlertSettings } from "../../lib/schedule/deviceAlerts";
 import type { pendingDeadlines, PlanItem } from "../../lib/schedule/study";
 import { AppDialog } from "../ui/AppDialog";
 import { CloseIcon, CheckIcon } from "../ui/Icons";
@@ -130,6 +130,10 @@ function Plan({ day, entries, deadlines, save, onClose }: Props) {
 
 function Alerts({ owner, kind, target, days, ready }: Props) {
   const [saved, setSaved] = useState(readAlerts);
+  const [subgroup, setSubgroup] = useState(saved?.kind === kind && saved?.target === target ? saved.subgroup : null);
+  const [quiet, setQuiet] = useState(Boolean(saved?.quiet));
+  const [from, setFrom] = useState(saved?.quiet?.[0] ?? 22 * 60);
+  const [until, setUntil] = useState(saved?.quiet?.[1] ?? 7 * 60);
   const [minutes, setMinutes] = useState(saved?.minutes ?? 10);
   const [changes, setChanges] = useState(saved?.changes ?? true);
   const [due, setDue] = useState(saved?.due ?? false);
@@ -139,6 +143,13 @@ function Alerts({ owner, kind, target, days, ready }: Props) {
   useEffect(() => {
     checkPush().then(setService).catch(() => setService(null));
   }, []);
+  const local = service === null && canNotifyLocally() && (!saved || saved.local);
+  const hhmm = (n: number) => [Math.floor(n / 60), n % 60].map(v => String(v).padStart(2, "0")).join(":");
+  function parseTime(text: string) {
+    const [hours, minutes] = text.split(":").map(Number);
+    return hours * 60 + minutes;
+  }
+  const invalidQuiet = quiet && (!Number.isFinite(from + until) || from === until);
   async function apply(disable: boolean) {
     setBusy(true);
     setStatus("");
@@ -147,9 +158,13 @@ function Alerts({ owner, kind, target, days, ready }: Props) {
         await disableAlerts();
         setSaved(null);
         setStatus("Сповіщення вимкнено");
-      } else if (service) {
-        const settings = { kind, target, owner, minutes, changes, due };
-        await enableAlerts(service, settings, days);
+      } else if (service || local) {
+        const settings: AlertSettings = {
+          kind, target, owner, minutes, changes, due, local: !service,
+          subgroup: kind === "group" ? subgroup ?? null : null, quiet: quiet ? [from, until] : null,
+        };
+        if (service) await enableAlerts(service, settings, days);
+        else await enableLocalAlerts(settings);
         setSaved(settings);
         setStatus("Налаштування збережено");
       }
@@ -169,15 +184,38 @@ function Alerts({ owner, kind, target, days, ready }: Props) {
           {[5, 10, 15, 30].map(n => <option key={n} value={n}>За {n} хв</option>)}
         </select>
       </label>
-      <label className="flex gap-3 items-center"><input className="size-5" type="checkbox" checked={changes} onChange={e => setChanges(e.target.checked)} />Зміни на найближчі 7 днів</label>
+      {kind === "group" && (
+        <label className="flex items-center justify-between gap-2">Підгрупа
+          <select className={field} value={subgroup ?? 0} onChange={e => setSubgroup(e.target.value === "1" ? 1 : e.target.value === "2" ? 2 : null)}>
+            <option value={0}>Обидві</option><option value={1}>Перша</option><option value={2}>Друга</option>
+          </select>
+        </label>
+      )}
+      <label className="flex gap-3 items-center">
+        <input className="size-5" type="checkbox" checked={quiet} onChange={e => setQuiet(e.target.checked)} />
+        Тихі години за Києвом
+      </label>
+      {quiet && (
+        <div className="grid grid-cols-2 gap-2">
+          <label>Від<input type="time" className={field + " block w-full mt-1"} value={Number.isFinite(from) ? hhmm(from) : ""}
+            onChange={e => setFrom(parseTime(e.target.value))} /></label>
+          <label>До<input type="time" className={field + " block w-full mt-1"} value={Number.isFinite(until) ? hhmm(until) : ""}
+            onChange={e => setUntil(parseTime(e.target.value))} /></label>
+          {invalidQuiet && <p className="col-span-2 text-sys-status-dangerText">Укажіть різний час початку й завершення.</p>}
+        </div>
+      )}
+      <label className="flex gap-3 items-center"><input className="size-5" type="checkbox" checked={changes} onChange={e => setChanges(e.target.checked)} />{local ? "Зміни відкритого тижня" : "Зміни на найближчі 7 днів"}</label>
       <label className="flex gap-3 items-center"><input className="size-5" type="checkbox" checked={due} onChange={e => setDue(e.target.checked)} />Завдання на день о 09:00 за Києвом</label>
-      {due && <p className="text-xs text-sys-text-secondary">Під час відкриття цього розкладу на сервер передаються лише дати незавершених завдань з плану та Classroom. Зараз {formatPlural(days.length, "дата", "дати", "дат")}.</p>}
-      {service === null && (
+      {due && !local && <p className="text-xs text-sys-text-secondary">Під час відкриття цього розкладу на сервер передаються лише дати незавершених завдань з плану та Classroom. Зараз {formatPlural(days.length, "дата", "дати", "дат")}.</p>}
+      {local && (
+        <p className="rounded-xl bg-sys-bg p-3">Фонові сповіщення зараз недоступні. Нагадування працюватимуть, поки цей розклад відкритий у браузері. Для закритої вкладки скористайтеся календарем.</p>
+      )}
+      {service === null && !local && (
         <p className="rounded-xl bg-sys-bg p-3">Push зараз недоступні. Потрібні налаштований сервер і браузер із підтримкою Web Push. На iPhone відкрийте застосунок із початкового екрана. Нагадування також є в меню «Поділитися» через календар.</p>
       )}
       {service === undefined && <p>Перевіряємо підтримку сповіщень…</p>}
-      {service && <button type="button" className={primary} disabled={busy || (!changes && !minutes && !due) || (due && !ready)} onClick={() => apply(false)}>
-        {saved ? "Зберегти для " + owner : "Увімкнути сповіщення"}
+      {(service || local) && <button type="button" className={primary} disabled={busy || invalidQuiet || (!changes && !minutes && !due) || (due && !ready)} onClick={() => apply(false)}>
+        {saved ? "Зберегти для " + owner : local ? "Увімкнути у вкладці" : "Увімкнути сповіщення"}
       </button>}
       {saved && <button type="button" className={link} disabled={busy} onClick={() => apply(true)}>Вимкнути</button>}
       <p role="status">{status}</p>

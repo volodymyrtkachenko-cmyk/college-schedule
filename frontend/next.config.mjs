@@ -15,15 +15,9 @@ const withPwa = withPWAInit({
     importScripts: ["/schedule-push.js"],
     runtimeCaching: [
       {
-        // Розклад: мережа з таймаутом 7 с, офлайн — з кешу SW (localStorage-кеш застосунку лишається головним)
-        urlPattern: ({ url }) => url.pathname.startsWith("/api/schedule") && !url.pathname.startsWith("/api/schedule-versions") && !url.pathname.startsWith("/api/schedule/template") && !url.pathname.startsWith("/api/schedule/now"),
-        handler: "NetworkFirst",
-        options: {
-          cacheName: "api-schedule",
-          networkTimeoutSeconds: 7,
-          expiration: { maxEntries: 60, maxAgeSeconds: 7 * 24 * 60 * 60 },
-          cacheableResponse: { statuses: [200] },
-        },
+        // These responses depend on credentials. Only the application can select the correct offline copy.
+        urlPattern: ({ url }) => /^\/api\/(?:schedule(?:-versions)?|classroom|push|auth)(?:\/|$)/.test(url.pathname),
+        handler: "NetworkOnly",
       },
       {
         // Довідники груп/викладачів (публічні GET) змінюються рідко
@@ -32,17 +26,6 @@ const withPwa = withPWAInit({
         options: {
           cacheName: "api-directory",
           expiration: { maxEntries: 20, maxAgeSeconds: 24 * 60 * 60 },
-          cacheableResponse: { statuses: [200] },
-        },
-      },
-      {
-        // Classroom завдання та статуси: спочатку мережа, при офлайні — кеш
-        urlPattern: ({ url }) => url.pathname.startsWith("/api/classroom"),
-        handler: "NetworkFirst",
-        options: {
-          cacheName: "api-classroom",
-          networkTimeoutSeconds: 7,
-          expiration: { maxEntries: 30, maxAgeSeconds: 24 * 60 * 60 },
           cacheableResponse: { statuses: [200] },
         },
       },

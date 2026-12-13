@@ -1,3 +1,4 @@
+import { SITE_URL } from "../site";
 import type { ScheduleResponse } from "../api";
 import { parseCalendarDateIso } from "../calendarDate";
 import { KYIV_TIME_FMT, formatKyivDateIso } from "../date";
@@ -39,9 +40,21 @@ function foldLine(line: string) {
   return result;
 }
 
-export function buildCalendar(days: ScheduleResponse[], audience: Audience, reminder: number, now = new Date()) {
+export function calendarSubscription(mode: Audience["mode"], id?: number | null, subgroup?: 1 | 2 | null) {
+  if (!id || !Number.isSafeInteger(id) || id < 1) return "";
+  const kind = mode === "teacher" ? "teacher" : "group";
+  const suffix = kind === "group" && subgroup ? "-" + subgroup : "";
+  return SITE_URL + "/calendar/" + kind + "/" + id + suffix + ".ics";
+}
+
+export function buildCalendar(
+  days: ScheduleResponse[], audience: Audience, reminder: number, now = new Date(),
+  feed?: { name: string; scope: string }
+) {
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//DFKR//Schedule//UK", "CALSCALE:GREGORIAN"];
+  if (feed) lines.push("X-WR-CALNAME:" + escapeText(feed.name), "X-WR-TIMEZONE:Europe/Kyiv");
   const stamp = utcStamp(now);
+  const slotCounts = new Map<string, number>();
   const seen = new Set<string>();
   let skipped = 0;
   for (const { date, lesson, title, secondary, place } of weekEntries(days, audience)) {
@@ -57,7 +70,14 @@ export function buildCalendar(days: ScheduleResponse[], audience: Audience, remi
       skipped++;
       continue;
     }
-    const uid = lessonKey(date, lesson);
+    let uid = lessonKey(date, lesson);
+    if (feed) {
+      // A substitution can change the database row ID. Keep the event in its original slot.
+      const slot = [feed.scope, date, lesson.lesson_number, lesson.group_id ?? 0].join("-");
+      const position = slotCounts.get(slot) ?? 0;
+      slotCounts.set(slot, position + 1);
+      uid = slot + "-" + position;
+    }
     if (seen.has(uid)) continue;
     seen.add(uid);
     const summary = escapeText(title || "Заняття");

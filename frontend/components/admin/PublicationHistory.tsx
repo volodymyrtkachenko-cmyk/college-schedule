@@ -10,6 +10,7 @@ export interface Publication {
   id: number;
   version_id: number | null;
   actor_id: number | null;
+  actor_name?: string | null;
   timestamp: string;
   scope_manifest: string;
   is_reverted: boolean;
@@ -131,7 +132,8 @@ export const PublicationHistory: React.FC = () => {
                     >
                       <td className="px-4 py-3 font-semibold text-sys-text-primary">#{p.id}</td>
                       <td className="px-4 py-3">
-                        {new Date(p.timestamp).toLocaleString("uk-UA")}
+                        {new Date(p.timestamp).toLocaleString("uk-UA", { timeZone: "Europe/Kyiv" })}
+                        {p.actor_name && <span className="block text-xs text-sys-text-secondary break-words">{p.actor_name}</span>}
                       </td>
                       <td className="px-4 py-3">
                         {isAuto ? (
@@ -214,7 +216,8 @@ export const PublicationHistory: React.FC = () => {
                         #{p.id} • {p.version_id ? `Версія #${p.version_id}` : "Базова"}
                       </span>
                       <div className="text-[11px] text-sys-text-muted mt-0.5">
-                        {new Date(p.timestamp).toLocaleString("uk-UA")} • {p.changes_count || 0} змін
+                        {new Date(p.timestamp).toLocaleString("uk-UA", { timeZone: "Europe/Kyiv" })} • {p.changes_count || 0} змін
+                        {p.actor_name && <span className="block text-xs text-sys-text-secondary break-words">{p.actor_name}</span>}
                       </div>
                     </div>
 

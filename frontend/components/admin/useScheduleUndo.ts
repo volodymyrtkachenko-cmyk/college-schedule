@@ -96,7 +96,7 @@ export function useScheduleUndo(hasOpenModal: boolean) {
           await api.dated.batch({
             action: "move",
             items: reverseBatchMoveItems(action.items),
-            skip_conflicts: true,
+            skip_conflicts: false,
           });
           break;
         case "toggle_shortened_day": {

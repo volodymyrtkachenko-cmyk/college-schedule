@@ -7,9 +7,12 @@ export interface AlertSettings {
   minutes: number;
   changes: boolean;
   due: boolean;
+  subgroup?: 1 | 2 | null;
+  quiet?: [number, number] | null;
+  local?: boolean;
 }
 
-const SETTINGS = "schedule:alerts:v1";
+export const SETTINGS = "schedule:alerts:v1";
 const TOKEN = "schedule:alerts:device";
 const DATES = "schedule:alerts:dates";
 
@@ -19,6 +22,10 @@ export function readAlerts(): AlertSettings | null {
   } catch {
     return null;
   }
+}
+
+export function canNotifyLocally() {
+  return typeof window !== "undefined" && window.isSecureContext && "Notification" in window && "serviceWorker" in navigator;
 }
 
 export function canNotify() {
@@ -52,10 +59,11 @@ async function register(subscription: PushSubscription, settings: AlertSettings,
   const deadlines = due ? days : [];
   await request("/api/push/subscribe", {
     method: "POST",
-    body: JSON.stringify({ subscription, token: token(), kind, target, preferences: { changes, minutes, deadlines } }),
+    body: JSON.stringify({ subscription, token: token(), kind, target, preferences: { changes, minutes, deadlines, subgroup: settings.subgroup, quiet: settings.quiet } }),
   });
   localStorage.setItem(SETTINGS, JSON.stringify(settings));
   localStorage.setItem(DATES, JSON.stringify(deadlines));
+  window.dispatchEvent(new Event(SETTINGS));
 }
 
 let queue = Promise.resolve();
@@ -82,11 +90,28 @@ export async function enableAlerts(
   });
 }
 
+export async function enableLocalAlerts(settings: AlertSettings) {
+  if (!canNotifyLocally() || await Notification.requestPermission() !== "granted") {
+    throw new Error("Дозвольте сповіщення у браузері.");
+  }
+  const registration = await navigator.serviceWorker.getRegistration();
+  if (!registration?.active || !registration.showNotification) throw new Error("Немає активного застосунку");
+  return enqueue(async () => {
+    const previous = readAlerts();
+    if (previous && !previous.local) throw new Error("Спочатку вимкніть підписку на сервері.");
+    localStorage.setItem(SETTINGS, JSON.stringify({ ...settings, local: true }));
+    window.dispatchEvent(new Event(SETTINGS));
+  });
+}
+
 export function disableAlerts() {
   return enqueue(async () => {
-    await request("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ token: token() }) });
+    const local = readAlerts()?.local;
+    if (!local) await request("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ token: token() }) });
     localStorage.removeItem(SETTINGS);
     localStorage.removeItem(DATES);
+    window.dispatchEvent(new Event(SETTINGS));
+    if (local) return;
     const registration = await navigator.serviceWorker?.getRegistration();
     const subscription = await registration?.pushManager.getSubscription();
     await subscription?.unsubscribe();
@@ -96,7 +121,7 @@ export function disableAlerts() {
 export function refreshDeadlines(kind: AlertSettings["kind"], target: number, days: string[]) {
   return enqueue(async () => {
     const saved = readAlerts();
-    if (!saved?.due || saved.kind !== kind || saved.target !== target) return;
+    if (!saved?.due || saved.local || saved.kind !== kind || saved.target !== target) return;
     if (JSON.stringify(days) === localStorage.getItem(DATES)) return;
     const registration = await navigator.serviceWorker.getRegistration();
     const subscription = await registration?.pushManager.getSubscription();

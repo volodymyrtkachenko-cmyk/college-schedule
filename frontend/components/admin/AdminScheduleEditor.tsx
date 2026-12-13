@@ -7,6 +7,7 @@ import { ScheduleWeekGrid } from "../ScheduleWeekGrid";
 import { WeekTypeBadge } from "../WeekTypeBadge";
 const LessonEditor = dynamic(() => import("../LessonEditor").then((m) => m.LessonEditor), { ssr: false });
 import { Lesson, LessonMutation, AcademicEvent, AcademicEventType, api } from "../../lib/api";
+import { DayBatchDialog } from "./DayBatchDialog";
 import { WeekReview } from "./WeekReview";
 import { invalidateScheduleCache, useSchedule } from "../../lib/hooks";
 import { calendarDateIsoToUtcDate, getCalendarWeekdayMon0 } from "../../lib/calendarDate";
@@ -98,6 +99,7 @@ export function AdminScheduleEditor() {
 
   const { mode, toggleMode, teachers, teacherId, setTeacherId, groups, groupId, setGroupId, today, week, loading, error, setToday, setWeek, updateLesson, removeLesson, addLesson } = useSchedule(weekAnchorDate, true);
   const [availabilityWeek, setAvailabilityWeek] = useState<Awaited<ReturnType<typeof api.week>> | null>(null);
+  const [pasteDate, setPasteDate] = useState<string | null>(null);
   const [availabilityError, setAvailabilityError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [editor, setEditor] = useState<{ lesson?: Lesson; date: string; lessonNumber?: number } | null>(null);
@@ -198,7 +200,7 @@ export function AdminScheduleEditor() {
   // Esc key clears buffer and swap
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
         if (swapSource) setSwapSource(null);
         else if (buffer) setBuffer(null);
       }
@@ -626,10 +628,12 @@ export function AdminScheduleEditor() {
     setToast(`Скопійовано ${dayLessons.length} пар дня. Оберіть день для вставки у меню «⋮».`, "info");
   };
 
-  const handlePasteDay = async (targetDate: string) => {
+  const handlePasteDay = (targetDate: string) => setPasteDate(targetDate);
+
+  const applyDay = async (targetDate: string, selected: Lesson[]) => {
     if (buffer?.type !== "day") return;
     const action = buffer.mode === "copy" ? "copy" : "move";
-    const items = buffer.lessons.map((l) => ({
+    const items = selected.map((l) => ({
       source_group_id: l.group_id ?? groupId ?? 0,
       source_date: buffer.sourceDate,
       source_lesson_number: l.lesson_number,
@@ -641,9 +645,9 @@ export function AdminScheduleEditor() {
       const res = await api.dated.batch({
         action,
         items,
-        skip_conflicts: true,
+        skip_conflicts: false,
       });
-      if (action === "move" && res.succeeded > 0) {
+      if (action === "move" && res.succeeded === items.length) {
         recordUndo({
           kind: "batch_move",
           label: `перенесення дня (${res.succeeded} пар)`,
@@ -656,9 +660,12 @@ export function AdminScheduleEditor() {
           : `Перенесено ${res.succeeded} з ${res.total} пар дня.`,
         "success"
       );
+      setPasteDate(null);
       setBuffer(null);
       invalidateScheduleCache();
     } catch (err: any) {
+      setPasteDate(null);
+      setAvailabilityWeek(null);
       setToast(err?.message || (action === "copy" ? "Помилка копіювання дня" : "Помилка перенесення дня"), "error");
     }
   };
@@ -816,6 +823,12 @@ export function AdminScheduleEditor() {
 
   return (
     <div className="w-full space-y-4">
+      {pasteDate && buffer?.type === "day" && (
+        <DayBatchDialog buffer={buffer} date={pasteDate}
+          target={availabilityWeek?.find(day => day.date === pasteDate && !day.estimatedFrom)}
+          unavailable={Boolean(availabilityError || availabilityWeek)}
+          onCancel={() => setPasteDate(null)} onApply={lessons => applyDay(pasteDate, lessons)} />
+      )}
       <PageHeader
         eyebrow="КЕРУВАННЯ"
         title="Розклад занять"
@@ -943,7 +956,7 @@ export function AdminScheduleEditor() {
       ) : week && week.length > 0 ? (
         <div className="w-full min-w-0">
 
-          <WeekReview week={week} edit={handleEditLesson} />
+          <WeekReview student={mode === "student"} week={week} edit={handleEditLesson} />
 
           {/* Desktop Week Navigation & Actions (>= 640px) */}
           <div className="hidden sm:flex mb-4 mt-2 flex-wrap items-center justify-between gap-3 rounded-xl bg-sys-card/50 p-3 border border-sys-border">

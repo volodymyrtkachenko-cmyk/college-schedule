@@ -4,6 +4,7 @@ import React, { useEffect, useLayoutEffect, useState } from "react";
 import { TransitionLink } from "@/components/navigation/NavigationTransitionProvider";
 import { SubpageHeader } from "@/components/navigation/SubpageHeader";
 import dynamic from "next/dynamic";
+import { OfflineSettings } from "./OfflineSettings";
 import { AppearanceStudioSection } from "@/components/settings/AppearanceStudioSection";
 import { useUserSettings } from "@/lib/useUserSettings";
 import { useClassroomSubmissions } from "@/lib/useClassroomSubmissions";
@@ -395,7 +396,33 @@ export function SettingsContent({ embedded = false }: { embedded?: boolean }) {
               />
             </button>
           </div>
+
+          <details className="border-t border-sys-border pt-2">
+            <summary className="cursor-pointer py-3 text-sm font-semibold">Вигляд карток занять</summary>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-sys-bg p-1 text-xs sm:text-sm" role="group" aria-label="Розмір карток">
+              {([["compact", "Компактні"], ["normal", "Звичайні"], ["large", "Великі"]] as const).map(([size, label]) => (
+                <button key={size} type="button" aria-pressed={settings.cards.size === size}
+                  onClick={() => updateSetting("cards", { ...settings.cards, size })}
+                  className="min-h-11 rounded-lg font-medium text-sys-text-secondary aria-pressed:bg-sys-accentSolid aria-pressed:text-sys-onAccent">
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2">
+              {([["abbreviate", "Скорочувати довгі назви предметів"], ["dimPast", "Приглушувати завершені пари"],
+                ["hideNotes", "Приховувати примітки на картках"]] as const).map(([key, label]) => (
+                <label key={key} className="flex min-h-11 items-center gap-3 text-sm">
+                  <input type="checkbox" className="size-5" checked={settings.cards[key]}
+                    onChange={e => updateSetting("cards", { ...settings.cards, [key]: e.target.checked })} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-sys-text-secondary">Ці налаштування діють на цьому пристрої.</p>
+          </details>
         </section>
+
+        <OfflineSettings />
 
         {/* Section 2: Google Classroom (для студентів) */}
         {isStudent && (

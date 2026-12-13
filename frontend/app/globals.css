@@ -3147,3 +3147,16 @@ html.light .app-prism-beams {
 .desktop-focus-switcher .desktop-day-selector button > span {
   margin-top: 0;
 }
+
+.schedule-home .lesson-card-day[data-density="compact"] { padding-block: .5rem; }
+.schedule-home .lesson-card-week[data-density="compact"] { padding: .375rem; }
+.schedule-home .lesson-card-day[data-density="compact"] h3 { font-size: .9375rem; }
+.schedule-home .lesson-card-week[data-density="compact"] h3 { font-size: .8125rem; }
+.schedule-home .lesson-card-day[data-density="large"] { padding-block: 1.25rem; }
+.schedule-home .lesson-card-week[data-density="large"] { padding: .875rem; }
+.schedule-home .lesson-card-day[data-density="large"] h3 { font-size: 1.25rem; }
+.schedule-home .lesson-card-week[data-density="large"] h3 { font-size: 1.0625rem; }
+.schedule-home [data-finished="true"]:not(:focus-within, :hover) h3 {
+  color: rgb(var(--sys-text-secondary));
+  font-weight: 500;
+}

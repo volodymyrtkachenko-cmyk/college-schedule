@@ -193,3 +193,33 @@ async def test_clone_overwrite_clears_target_first(client_and_sessions):
     assert res.status_code==200
     assert res.json()['count']==1
 
+
+
+@pytest.mark.anyio
+async def test_publication_author_is_visible_to_admin_only(client_and_sessions):
+    from app.models.entities import Group, SchedulePublication, SchedulePublicationSnapshot
+
+    client, sessions = client_and_sessions
+    async with sessions.begin() as db:
+        group = Group(name="T1", year_of_admission=2026)
+        author = User(username="publisher", name="Автор", role="admin", password_hash="unused")
+        editor = User(username="editor", name="Редактор", role="editor", password_hash="unused", allowed_groups=[group])
+        db.add_all([author, editor])
+        await db.flush()
+        publication = SchedulePublication(actor_id=author.id, scope_manifest="{}")
+        db.add(publication)
+        await db.flush()
+        db.add(SchedulePublicationSnapshot(publication_id=publication.id, group_id=group.id))
+
+    path = "/api/schedule-versions/publications"
+    response = await client.get(path)
+    assert response.status_code == 200
+    assert response.json()[0]["actor_name"] == "Автор"
+
+    async def editor_override():
+        return editor
+
+    app.dependency_overrides[get_current_user] = editor_override
+    response = await client.get(path)
+    assert response.status_code == 200
+    assert response.json()[0]["actor_name"] is None
