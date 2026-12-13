@@ -70,11 +70,21 @@ jobs:
           HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
           HEROKU_APP_NAME: ${{ secrets.HEROKU_APP_NAME }}
         run: |
-          set -eu
+          set -euo pipefail
           if [ -n "${HEROKU_API_KEY:-}" ] && [ -n "${HEROKU_APP_NAME:-}" ]; then
             git push --force \
               "https://heroku:${HEROKU_API_KEY}@git.heroku.com/${HEROKU_APP_NAME}.git" \
-              "HEAD:main"
+              "HEAD:main" 2>&1 | awk '
+                # Git may accept the ref even when Heroku rejects the release phase.
+                /Waiting for release.*failed|[Rr]elease (phase )?failed/ { failed = 1 }
+                /remote:.*Released v[0-9]+|remote:.*deployed to Heroku|Everything up-to-date/ { print }
+                END {
+                  if (failed) {
+                    print "::error::Heroku rejected the release. Check the release logs before retrying."
+                    exit 1
+                  }
+                }
+              '
           else
             echo "Heroku credentials not configured; skipping deployment."
           fi

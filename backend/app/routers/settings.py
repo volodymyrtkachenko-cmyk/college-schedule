@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pydantic import BaseModel, Field
+from app.config import usable_teacher_pin
 from app.core.rate_limit import limiter
 from app.core.security import require_roles
 from app.core.time import today_local
@@ -122,6 +123,10 @@ class VerifyTeacherPinResponse(BaseModel):
 
 
 class TeacherPinSetting(BaseModel):
+    pin: str
+
+
+class TeacherPinUpdate(BaseModel):
     pin: str = Field(min_length=1, max_length=50)
 
 
@@ -134,7 +139,7 @@ async def verify_teacher_pin(
 ):
     expected = (await settings_service.get_teacher_pin(db) or "").strip()
     provided = (payload.pin or "").strip()
-    is_valid = bool(expected and provided and secrets.compare_digest(provided, expected))
+    is_valid = bool(expected and provided and secrets.compare_digest(provided.encode(), expected.encode()))
     return VerifyTeacherPinResponse(valid=is_valid)
 
 
@@ -149,12 +154,15 @@ async def get_teacher_pin_setting(
 
 @router.put("/teacher-pin", response_model=TeacherPinSetting)
 async def update_teacher_pin_setting(
-    payload: TeacherPinSetting,
+    payload: TeacherPinUpdate,
     db: AsyncSession = Depends(get_db),
     _: object = Depends(require_roles("admin")),
 ):
-    await settings_service.set(db, TEACHER_PIN_KEY, payload.pin.strip())
-    return payload
+    pin = usable_teacher_pin(payload.pin)
+    if not pin:
+        raise HTTPException(422, "Вкажіть власний PIN-код замість порожнього або стандартного.")
+    await settings_service.set(db, TEACHER_PIN_KEY, pin)
+    return TeacherPinSetting(pin=pin)
 
 
 @router.get("/bells", response_model=PublicBellsResponse)

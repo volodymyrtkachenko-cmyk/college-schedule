@@ -118,7 +118,7 @@ export function TeacherPinAdminCard({ onNotify }: TeacherPinAdminCardProps) {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
             </svg>
-            <span>Змінити PIN-код</span>
+            <span>{currentPin ? "Змінити PIN-код" : "Встановити PIN-код"}</span>
           </button>
         )}
       </div>
@@ -208,6 +208,10 @@ export function TeacherPinAdminCard({ onNotify }: TeacherPinAdminCardProps) {
             </p>
           )}
         </form>
+      ) : !currentPin ? (
+        <p role="status" className="rounded-xl bg-sys-bg p-3 text-sm text-sys-text-secondary">
+          Вхід за PIN-кодом вимкнено. Встановіть власний код, щоб викладачі могли відкривати посилання на заняття.
+        </p>
       ) : (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-sys-bg/60 border border-sys-border">
           <div className="flex items-center gap-3">
@@ -266,9 +270,9 @@ export function TeacherPinAdminCard({ onNotify }: TeacherPinAdminCardProps) {
         </div>
       )}
 
-      <p className="text-[11px] text-sys-text-muted leading-relaxed">
+      {currentPin && !isEditing && <p className="text-[11px] text-sys-text-muted leading-relaxed">
         ⓘ Надайте цей PIN-код викладачам коледжу. Вони зможуть ввести його у розкладі, щоб відкрити всі посилання на онлайн-пари в один клік.
-      </p>
+      </p>}
     </div>
   );
 }

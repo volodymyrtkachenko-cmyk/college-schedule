@@ -8,7 +8,7 @@ from typing import Any, Set
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Setting
-from app.config import settings
+from app.config import settings, usable_teacher_pin
 
 SEMESTER_START_KEY = "semester_start"
 SEMESTER_END_KEY = "semester_end"
@@ -114,7 +114,7 @@ class SettingsService:
 
     async def get_teacher_pin(self, db: AsyncSession) -> str:
         value = await self.get(db, TEACHER_PIN_KEY, default=settings.teacher_pin)
-        return value or settings.teacher_pin
+        return usable_teacher_pin(value)
 
     async def get_shortened_days(self, db: AsyncSession) -> list[dict[str, Any]]:
         raw = await self.get(db, SHORTENED_DAYS_KEY, default="[]")

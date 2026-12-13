@@ -207,3 +207,32 @@ async def test_verify_and_update_teacher_pin(settings_client):
     assert res_old.status_code == 200
     assert res_old.json() == {"valid": False}
 
+
+
+@pytest.mark.anyio
+async def test_pin_disabled_until_configured_and_example_never_grants_access(settings_client, monkeypatch):
+    from app.config import LEGACY_EXAMPLE_PIN, Settings, settings
+    from app.services.settings import TEACHER_PIN_KEY
+
+    client, tokens, sessions = settings_client
+    headers = {"Authorization": f"Bearer {tokens['admin']}"}
+    path = "/api/settings/teacher-pin"
+    verify = "/api/settings/verify-teacher-pin"
+    monkeypatch.delenv("TEACHER_PIN", raising=False)
+    config = dict(_env_file=None, environment="production", admin_password=None, jwt_secret_key="isolated-test-jwt")
+    assert not Settings(**config).teacher_pin
+    assert not Settings(**config, teacher_pin=LEGACY_EXAMPLE_PIN).teacher_pin
+    assert Settings(**config, teacher_pin="test-override").teacher_pin == "test-override"
+
+    monkeypatch.setattr(settings, "teacher_pin", "")
+    assert (await client.get(path, headers=headers)).json() == {"pin": ""}
+    for value in ("  ", LEGACY_EXAMPLE_PIN, LEGACY_EXAMPLE_PIN.upper()):
+        assert (await client.put(path, headers=headers, json={"pin": value})).status_code == 422
+        assert (await client.post(verify, json={"pin": value})).json() == {"valid": False}
+
+    async with sessions() as db:
+        await settings_service.set(db, TEACHER_PIN_KEY, LEGACY_EXAMPLE_PIN)
+    assert (await client.post(verify, json={"pin": LEGACY_EXAMPLE_PIN})).json() == {"valid": False}
+    response = await client.put(path, headers=headers, json={"pin": "  test-database  "})
+    assert response.status_code == 200
+    assert (await client.post(verify, json={"pin": "test-database"})).json() == {"valid": True}

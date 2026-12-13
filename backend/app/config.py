@@ -1,9 +1,17 @@
 from functools import lru_cache
 import os
-from pydantic import model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_DEV_JWT_SECRET = "college-schedule-local-dev-secret-change-me"
+
+# The previous template value must never grant access, including when stored in the database.
+LEGACY_EXAMPLE_PIN = "dfkr2026"
+
+
+def usable_teacher_pin(value: str | None) -> str:
+    pin = (value or "").strip()
+    return "" if pin.casefold() == LEGACY_EXAMPLE_PIN else pin
 
 
 class Settings(BaseSettings):
@@ -31,7 +39,7 @@ class Settings(BaseSettings):
     classroom_legacy_auth: bool = False
     classroom_allowed_domains: str = "kre.dp.ua"
     allow_db_migration_endpoint: bool = False
-    teacher_pin: str = "dfkr2026"
+    teacher_pin: str = Field(default="", repr=False)
     admin_password: str | None = None
     wipe_secret: str | None = None
     enable_docs: bool = False
@@ -49,11 +57,18 @@ class Settings(BaseSettings):
         env_file=(".env", "../.env"),
         case_sensitive=False,
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     @property
     def is_production(self) -> bool:
         return self.environment.lower() == "production" or bool(os.environ.get("DYNO"))
+
+    @field_validator("teacher_pin")
+    @classmethod
+    def validate_teacher_pin(cls, value: str) -> str:
+        # PIN access is optional. An administrator can configure it in the database.
+        return usable_teacher_pin(value)
 
     @model_validator(mode="after")
     def validate_production_secret(self) -> 'Settings':
@@ -62,8 +77,6 @@ class Settings(BaseSettings):
                 raise ValueError("JWT_SECRET_KEY must be overridden in production!")
             if self.admin_password == "admin123":
                 raise ValueError("Default ADMIN_PASSWORD 'admin123' is forbidden in production!")
-            if not self.teacher_pin.strip() or self.teacher_pin.strip() == "dfkr2026":
-                raise ValueError("Default TEACHER_PIN 'dfkr2026' must be overridden in production!")
         return self
 
     @property

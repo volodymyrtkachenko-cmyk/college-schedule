@@ -102,7 +102,7 @@ async def check_teacher_access(
 
         from app.services.settings import settings_service
         expected_pin = (await settings_service.get_teacher_pin(db) or "").strip()
-        if expected_pin and secrets.compare_digest(provided_pin.strip(), expected_pin):
+        if expected_pin and secrets.compare_digest(provided_pin.strip().encode(), expected_pin.encode()):
             _PIN_FAIL_TRACKER.pop(client_ip, None)
             return True
 

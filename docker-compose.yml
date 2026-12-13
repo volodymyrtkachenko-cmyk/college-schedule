@@ -27,7 +27,7 @@ services:
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-60}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      TEACHER_PIN: ${TEACHER_PIN:-dfkr2026}
+      TEACHER_PIN: ${TEACHER_PIN:-}
     ports:
       - "8000:8000"
     healthcheck:
