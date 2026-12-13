@@ -7,7 +7,7 @@ import type { FullTaskItem } from "../TaskCardItem";
 import { formatKyivDateIso } from "../../lib/date";
 import { pendingDeadlines, readPlan, type PlanItem } from "../../lib/schedule/study";
 import { canNotify, readAlerts, refreshDeadlines } from "../../lib/schedule/deviceAlerts";
-import { BellIcon, BuildingIcon, ClipboardListIcon, UsersIcon, ChevronRightIcon, LightbulbIcon, CloseIcon, ShareUploadIcon } from "../ui/Icons";
+import { HistoryIcon, BellIcon, BuildingIcon, ClipboardListIcon, UsersIcon, ChevronRightIcon, LightbulbIcon, CloseIcon, ShareUploadIcon } from "../ui/Icons";
 import { AppDialog } from "../ui/AppDialog";
 import { useLocalAlerts } from "./useLocalAlerts";
 import { useWeekChanges } from "./WeekChanges";
@@ -147,6 +147,10 @@ export function StudyHub({ verifiedWeek, onGuide, onShare, onJump, ...props }: H
                   <ChevronRightIcon className="ml-auto size-4 text-sys-text-muted" />
                 </button>
               )}
+              {!history.changes.length && <button type="button" className={menuItem} onClick={() => { setOpen(false); history.open(); }}>
+                <HistoryIcon className="size-[18px] text-sys-accent" /> Історія змін
+                <ChevronRightIcon className="ml-auto size-4 text-sys-text-muted" />
+              </button>}
               {tools.map(({ id, text, icon: Icon }) => (
                 <button key={id} type="button" className={menuItem} aria-label={text}
                   onClick={() => { setOpen(false); setPanel(id); }}>

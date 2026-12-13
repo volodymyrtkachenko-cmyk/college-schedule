@@ -20,6 +20,7 @@ interface Row {
 export interface ReviewedWeek {
   key: string;
   rows: Row[];
+  archive?: { at: number; rows: Row[] }[];
 }
 
 export interface WeekChange {
@@ -122,21 +123,41 @@ export function changeForLesson(changes: WeekChange[], date: string, lesson: Les
   return changes.find(change => change.kind !== "Прибрано" && sameSlot(change.row, row) && sameClass(change.row, row));
 }
 
+function validRows(rows: Row[]) {
+  return Array.isArray(rows) && rows.every(row => typeof row?.date === "string" && parseCalendarDateIso(row.date) &&
+    Number.isInteger(row.number) && typeof row.group === "string" &&
+    fields.every(([field]) => typeof row[field] === "string"));
+}
+
 export function reviewedWeeks(): ReviewedWeek[] {
   try {
     const data = JSON.parse(readStoredItem(historyKey) || "[]");
     if (!Array.isArray(data)) return [];
-    return data.filter(item => typeof item?.key === "string" && Array.isArray(item.rows) &&
-      item.rows.every((row: Row) => typeof row?.date === "string" && parseCalendarDateIso(row.date) &&
-        Number.isInteger(row.number) && typeof row.group === "string" &&
-        fields.every(([field]) => typeof row[field] === "string"))).slice(0, maxWeeks);
+    return data.filter(item => typeof item?.key === "string" && validRows(item.rows))
+      .slice(0, maxWeeks).map((item: ReviewedWeek) => ({
+        ...item,
+        archive: Array.isArray(item.archive) ? item.archive.filter(a =>
+          Number.isFinite(a?.at) && validRows(a.rows)).slice(0, 5) : [],
+      }));
   } catch { return []; }
+}
+
+export function reviewLog(owner: string) {
+  return reviewedWeeks().filter(w => w.key.startsWith(owner + ":")).flatMap(w =>
+    (w.archive ?? []).map(({ at, rows }, i) => ({
+      at, changes: compareWeeks({key: w.key, rows}, {key: w.key, rows: w.archive?.[i-1]?.rows ?? w.rows}),
+    }))).sort((a,b) => b.at - a.at);
 }
 
 export function markReviewed(current: ReviewedWeek) {
   try {
-    const older = reviewedWeeks().filter(week => week.key !== current.key);
-    window.localStorage.setItem(historyKey, JSON.stringify([current, ...older].slice(0, maxWeeks)));
+    const weeks = reviewedWeeks();
+    const previous = weeks.find(w => w.key === current.key);
+    const archive = previous?.archive?.slice() ?? [];
+    if (previous && compareWeeks(previous, current).length) archive.unshift({at: Date.now(), rows: previous.rows});
+    const updated = { ...current, archive: archive.slice(0, 5) };
+    const older = weeks.filter(week => week.key !== current.key);
+    window.localStorage.setItem(historyKey, JSON.stringify([updated, ...older].slice(0, maxWeeks)));
     return true;
   } catch { return false; }
 }

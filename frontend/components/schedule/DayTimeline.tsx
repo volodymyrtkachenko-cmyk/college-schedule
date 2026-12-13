@@ -61,12 +61,17 @@ export function DayTimeline({ day, onJump }: { day: ScheduleResponse; onJump: (k
   if (past) status = "З " + clock(slots[0].start) + " до " + clock(slots[slots.length - 1].end);
   const end = clock(slots[slots.length - 1].end);
 
+  const next = !past && !finished ? slots[live ? index + 1 : index] : undefined;
   return (
     <div className="mb-2 rounded-xl bg-sys-bg p-3 pb-1">
       <div className="flex flex-wrap justify-between gap-1 text-xs text-sys-text-secondary">
         <span className="font-semibold">{status}</span>
         <span>{formatPlural(slots.length, "пара", "пари", "пар")}{!past && ` · до ${end}`}</span>
       </div>
+      {next && <button type="button" className="block w-full text-left py-2 text-sm font-semibold truncate text-sys-text-primary"
+        onClick={() => onJump(lessonKey(day.date, next.lessons[0]))}>
+        <span className="text-sys-accent">{live ? "Далі · " : ""}{clock(next.start)}</span> · {next.lessons[0].subject_name}
+      </button>}
       <div role="group" aria-label="Перейти до пари" className="mt-1 flex flex-wrap gap-x-2">
         {slots.map(({ start, end, lessons }, i) => {
           const lesson = lessons[0];

@@ -1,0 +1,3 @@
+# Disabled. Install only for a dedicated non-root user on a private backup host.
+# Use a readable-only-by-owner environment file with PATH and DATABASE_URL.
+# 17 3 * * * cd /srv/college-schedule && set -a && . /etc/college-backup.env && flock -n /data/backups/.lock .venv/bin/python backend/scripts/db_backup.py --dir /data/backups

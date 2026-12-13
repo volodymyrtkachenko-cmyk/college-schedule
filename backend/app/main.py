@@ -188,8 +188,8 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logging.getLogger("app").error(
-        f"Unhandled exception on {request.method} {request.url}",
-        exc_info=True,
+        "Unhandled %s on %s %s",
+        type(exc).__name__, request.method, getattr(request.scope.get("route"), "path", "unknown"),
     )
     return JSONResponse(
         status_code=500,
@@ -220,6 +220,8 @@ async def analytics_middleware(request: Request, call_next):
     try:
         track_request(request)
         response = await call_next(request)
+        if request.url.path.startswith(("/api/health/", "/api/drafts", "/api/auth", "/api/classroom", "/api/push/")):
+            response.headers["Cache-Control"] = "private, no-store"
         duration_ms = (time.time() - start_time) * 1000
         record_request_metrics(duration_ms, response.status_code >= 500)
         return response

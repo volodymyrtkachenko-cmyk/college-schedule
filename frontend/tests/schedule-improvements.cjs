@@ -109,3 +109,15 @@ test("conflicts use individual room tokens and skip self, cancellations and nono
   const nextWeek = [{ ...schedule([first])[0], date: "2026-12-14" }];
   assert.equal(occupiedRooms(nextWeek, 1, 1, "both", undefined, monday).size, 0);
 });
+
+test("local archive keeps five reviews per week, isolates groups and ignores duplicates", () => {
+  const data = new Map();
+  const store = loadTsModule("lib/schedule/weekChanges.ts", {window: {localStorage: {
+    getItem: k => data.get(k), setItem: (k,v) => data.set(k,v)
+  }}});
+  for (let i=0;i<8;i++) store.markReviewed(week([{...first, room:String(101+i)}]));
+  store.markReviewed(week([{...first,room:"108"}]));
+  assert.equal(store.reviewLog("student:3").length, 5);
+  assert.equal(store.reviewLog("student:3")[0].changes[0].row.room, "108");
+  assert.equal(store.reviewLog("teacher:3").length, 0);
+});

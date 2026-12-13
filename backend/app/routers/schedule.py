@@ -497,6 +497,9 @@ async def week(
     )
 
     week_periods = await _active_periods_range(db, start, start + timedelta(days=4))
+    if isinstance(scope, Group) and not teacher_id and not is_privileged:
+        from app.analytics import record_group_read
+        record_group_read(scope.id)
 
     return [
         ScheduleResponse(

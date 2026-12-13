@@ -174,3 +174,60 @@ async def test_farther_denominators_have_one_pair_after_safe_explicit_publish(co
         assert len(lessons)==0
     _,numerator=await fetch_schedule(db,date(2026,10,27),group_id=ids['group_id'],semester_start=date(2026,10,12),periods=[])
     assert numerator==[]
+
+
+@pytest.mark.anyio
+async def test_draft_preview_resources_stale_and_scope(context):
+    db, ids = context
+    other = Group(name="Інша")
+    db.add(other)
+    await db.flush()
+    base = Schedule(**{**ids, "group_id": other.id}, day_of_week=2, lesson_number=4, room_override="212/301")
+    data = {"substitutions": [{**ids, "room":"301", "date":"2026-10-20", "lesson_number":4}]}
+    draft = ScheduleDraft(name="test", draft_type="import", data=data)
+    db.add_all([base, draft])
+    await db.commit()
+    admin = SimpleNamespace(role="admin", id=None)
+    preview = await drafts.get_draft_preview(draft.id, db=db, current_user=admin)
+    assert len(preview["changes"]) == 1
+    assert len(preview["warnings"]) == 2
+    assert "301" in str(preview["warnings"])
+    assert not (await drafts.get_draft_preview(draft.id, mode="explicit_only", db=db, current_user=admin))["changes"]
+    with pytest.raises(HTTPException) as unconfirmed:
+        await drafts.publish_draft(draft.id, expected_revision=1, db=db, current_user=admin)
+    assert unconfirmed.value.status_code == 409
+    base.room_override = "112"
+    await db.commit()
+    with pytest.raises(HTTPException) as exc:
+        await drafts.publish_draft(draft.id, expected_revision=1, fingerprint=preview["fingerprint"], db=db, current_user=admin)
+    assert exc.value.status_code == 409
+    assert draft.status == "draft"
+    await drafts.update_import_changes(draft.id, data, db=db, current_user=admin)
+    assert draft.revision == 2
+
+
+@pytest.mark.anyio
+async def test_generated_preview_excludes_separate_weeks_and_streams(context):
+    db, ids = context
+    other = Group(name="Stream")
+    db.add(other)
+    await db.flush()
+    curriculum = Curriculum(**ids, is_stream=True, stream_id="AB", pairs_per_2_weeks=1)
+    base = Schedule(**{**ids, "group_id":other.id}, day_of_week=1, lesson_number=1,
+                    week_type="numerator", room_override="303")
+    draft = ScheduleDraft(name="test")
+    db.add_all([base, curriculum, draft])
+    await db.flush()
+    slot = ScheduleSlot(draft_id=draft.id, curriculum_id=curriculum.id,
+                        day_of_week=1, lesson_number=1, week_type="denominator", room_override="303")
+    db.add(slot)
+    await db.commit()
+    async def preview():
+        return await drafts.get_draft_preview(draft.id, db=db, current_user=SimpleNamespace(role="admin"))
+    assert not (await preview())["warnings"]
+    slot.week_type = "both"
+    await db.flush()
+    assert len((await preview())["warnings"]) == 2
+    base.stream_id = "AB"
+    await db.flush()
+    assert not (await preview())["warnings"]

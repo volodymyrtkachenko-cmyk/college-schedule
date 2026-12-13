@@ -83,3 +83,10 @@ test("admin quick search keeps each role within its navigation", () => {
   same(links("admin", "сервер"), ["system"]);
   assert.equal(new Set(links("admin")).size, 15);
 });
+
+test("custom room window uses exact bounds and treats missing times conservatively", () => {
+  const times = {...day, lessons: [first, second, {...second, time:"", room_override:"302"}]};
+  same(roomAvailability([times], times, 1, "09:50-10:20").free, []);
+  same(roomAvailability([times], times, 1, "10:20-10:30").free, ["101","202"]);
+  assert.equal(roomAvailability([times], times, 1, "09:50-09:50"), null);
+});

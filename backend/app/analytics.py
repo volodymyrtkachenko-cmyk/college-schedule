@@ -1,5 +1,27 @@
 import time
 import hashlib
+from collections import Counter
+
+# Aggregate successful weekly timetable responses only. No request or visitor keys.
+_group_reads = Counter()
+_started_at = time.time()
+
+
+def record_group_read(group_id: int):
+    if group_id in _group_reads or len(_group_reads) < 2000:
+        _group_reads[group_id] += 1
+
+
+def operations_summary():
+    total = _metrics["total_requests"]
+    return {
+        "requests": total,
+        "failures": _metrics["error_count"],
+        "latency": round(_metrics["total_latency_ms"] / total) if total else 0,
+        "uptime": int(time.time() - _started_at),
+        "popular": _group_reads.most_common(10),
+    }
+
 from fastapi import Request
 
 # In-memory presence tracker

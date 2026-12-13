@@ -1,4 +1,5 @@
 "use client";
+import { PublicationReview, type Mode } from "./PublicationReview";
 
 import { useState, useEffect, useRef } from "react";
 import { api, ImportCancellation, ImportSubstitution, ImporterResponse, ImportStatusResponse, ReferenceRecord, ScheduleVersion } from "../../lib/api";
@@ -260,22 +261,7 @@ export function ImportPanel() {
     }
   };
 
-  const publishImportMode = async (mode: "substitutions_only" | "explicit_only" | "all", force: boolean = false) => {
-    if (!draftId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const session = await api.auth.ensureAuthenticated();
-      const draft = await api.generator.getDraft(draftId, session.access_token);
-      await api.generator.publish(draftId, session.access_token, undefined, draft.revision, force, mode);
-      setStatus("success");
-      await loadStatus();
-    } catch (err: any) {
-      setError(err?.message || "Не вдалося опублікувати імпорт.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [publishImportMode, setPublishImportMode] = useState<Mode | null>(null);
 
   const cancelImport = async () => {
     if (!draftId) {
@@ -337,6 +323,12 @@ export function ImportPanel() {
 
   return (
     <div className="space-y-6">
+      {publishImportMode && draftId && <PublicationReview id={draftId} mode={publishImportMode}
+        close={() => setPublishImportMode(null)} published={() => {
+          setPublishImportMode(null);
+          setStatus("success");
+          void loadStatus();
+        }} />}
       <PageHeader
         eyebrow="СИНХРОНІЗАЦІЯ"
         title="Імпорт розкладу"
@@ -737,7 +729,7 @@ export function ImportPanel() {
                 <div className="flex flex-col sm:flex-row flex-wrap justify-center items-stretch sm:items-center gap-3 max-w-2xl mx-auto">
                   <button
                     type="button"
-                    onClick={() => void publishImportMode("substitutions_only")}
+                    onClick={() => setPublishImportMode("substitutions_only")}
                     disabled={loading || !draftId}
                     className="flex-1 bg-sys-accent text-white font-semibold shadow-xs hover:opacity-95 py-2.5 px-4 rounded-xl disabled:opacity-50 active:scale-98 transition-[opacity,transform] flex flex-col items-center justify-center text-xs sm:text-sm"
                   >
@@ -747,7 +739,7 @@ export function ImportPanel() {
 
                   <button
                     type="button"
-                    onClick={() => void publishImportMode("explicit_only")}
+                    onClick={() => setPublishImportMode("explicit_only")}
                     disabled={loading || !draftId}
                     className="flex-1 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30 font-bold py-2.5 px-4 rounded-xl disabled:opacity-50 hover:bg-emerald-500/25 active:scale-98 transition-colors flex flex-col items-center justify-center text-xs sm:text-sm"
                   >
@@ -757,7 +749,7 @@ export function ImportPanel() {
 
                   <button
                     type="button"
-                    onClick={() => void publishImportMode("all", true)}
+                    onClick={() => setPublishImportMode("all")}
                     disabled={loading || !draftId}
                     className="w-full sm:w-auto py-2.5 px-4 rounded-xl border border-sys-border bg-slate-100 dark:bg-white/5 text-sys-text-secondary hover:text-sys-text-primary hover:bg-slate-200 dark:hover:bg-white/10 active:scale-98 transition-colors text-xs sm:text-sm"
                   >

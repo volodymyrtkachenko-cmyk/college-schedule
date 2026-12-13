@@ -129,7 +129,7 @@ export function MobileChrome({
                 onClick={onOpenDatePicker}
                 aria-label="Обрати дату в календарі"
                 title="Відкрити календар для вибору дати"
-                className="flex items-center justify-center gap-1 px-1 sm:px-1.5 py-0.5 rounded-lg hover:bg-sys-bg text-center truncate min-w-0 max-w-[140px] sm:max-w-[185px] transition-colors active:scale-95 cursor-pointer"
+                className="flex items-center justify-center gap-1 min-h-6 px-1 sm:px-1.5 py-0.5 rounded-lg hover:bg-sys-bg text-center truncate min-w-0 max-w-[140px] sm:max-w-[185px] transition-colors active:scale-95 cursor-pointer"
               >
                 <span className="text-[11px] min-[400px]:text-xs sm:text-[13px] font-bold text-sys-text-primary block truncate leading-tight whitespace-nowrap">
                   {compactWeekRange}
@@ -159,7 +159,7 @@ export function MobileChrome({
             <button
               type="button"
               onClick={onOpenWeekTypeSheet}
-              className="flex items-center justify-center gap-1 text-[10px] sm:text-[11px] text-sys-text-muted hover:text-sys-text-secondary leading-none py-0.5 px-1 rounded whitespace-nowrap max-w-full overflow-hidden cursor-pointer"
+              className="min-h-6 flex items-center justify-center gap-1 text-[10px] sm:text-[11px] text-sys-text-muted hover:text-sys-text-secondary leading-none py-0.5 px-1 rounded whitespace-nowrap max-w-full overflow-hidden cursor-pointer"
             >
               {currentWeekNumber ? (
                 <span className="shrink-0 whitespace-nowrap">

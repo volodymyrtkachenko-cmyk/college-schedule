@@ -64,17 +64,23 @@ export function compareDay(day: ScheduleResponse, other: ScheduleResponse) {
   });
 }
 
-export function roomAvailability(week: ScheduleResponse[], day: ScheduleResponse, number: number) {
+export function roomAvailability(week: ScheduleResponse[], day: ScheduleResponse, number: number, interval?: string) {
   const active = day.lessons.filter(isScheduled);
   if (!active.length) return null;
   const slot = compareDay(day, day).find(s => s.number === number);
   if (!slot) return null;
   const rooms = new Set(week.flatMap(d => d.lessons.filter(isScheduled).flatMap(roomNames)));
-  const occupied = new Set(slot.left.flatMap(roomNames));
+  const range = parseLessonMinutes(interval);
+  if (interval !== undefined && !range) return null;
+  const busy = range ? active.filter(l => {
+    const span = parseLessonMinutes(l.time);
+    return !span || (span[0] < range[1] && span[1] > range[0]);
+  }) : slot.left;
+  const occupied = new Set(busy.flatMap(roomNames));
   return {
     free: Array.from(rooms).filter(room => !occupied.has(room)).sort((a, b) => a.localeCompare(b, "uk", { numeric: true })),
-    unknown: slot.left.filter(l => !roomNames(l).length && !l.is_online && !l.has_protected_link).length,
-    time: slot.time,
+    unknown: busy.filter(l => !roomNames(l).length && !l.is_online && !l.has_protected_link).length,
+    time: interval ?? slot.time,
   };
 }
 

@@ -31,6 +31,8 @@ _dt = datetime
 from app.services.notes_reconciliation import reconcile_notes_after_publish
 from app.services.import_slot_safety import normalize_base_slots, version_for_import
 from app.services.versions import lock_versions
+from app.services.publication_review import review, import_rows
+from typing import Literal
 
 router = APIRouter(prefix="/drafts", tags=["Drafts"])
 
@@ -47,10 +49,8 @@ async def _check_draft_access(db, draft, user):
     if draft.draft_type == "import" and draft.data:
         import_scope = draft.data.get("import_scope") or {}
         draft_groups = {int(v) for v in import_scope.get("group_ids", [])}
-        if not draft_groups:
-            subs = draft.data.get("substitutions", [])
-            cancels = draft.data.get("cancelled", [])
-            draft_groups = {int(item["group_id"]) for item in [*subs, *cancels] if item.get("group_id") is not None}
+        for field in ("substitutions", "cancelled"):
+            draft_groups.update(int(item["group_id"]) for item in draft.data.get(field, []) if item.get("group_id"))
     else:
         slots = (await db.scalars(select(ScheduleSlot).where(ScheduleSlot.draft_id == draft.id).options(selectinload(ScheduleSlot.curriculum)))).all()
         draft_groups = {s.curriculum.group_id for s in slots if s.curriculum}
@@ -67,6 +67,7 @@ async def update_import_changes(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_roles("admin", "editor")),
 ):
+    await lock_versions(db)
     draft = await db.get(ScheduleDraft, id)
     if not draft:
         raise HTTPException(status_code=404, detail="Чернетку розкладу не знайдено")
@@ -77,6 +78,18 @@ async def update_import_changes(
     cancelled = payload.get("cancelled", [])
     if not isinstance(substitutions, list) or not isinstance(cancelled, list):
         raise HTTPException(status_code=422, detail="Некоректний формат змін імпорту")
+    for item in [*substitutions, *cancelled]:
+        try:
+            if not isinstance(item, dict) or type(item["group_id"]) is not int or type(item["lesson_number"]) is not int:
+                raise ValueError()
+            if not 1 <= item["lesson_number"] <= 4 or date.fromisoformat(item["date"]).weekday() >= 5:
+                raise ValueError()
+            if any(item.get(f) is not None and type(item[f]) is not int for f in ("teacher_id","second_teacher_id","subject_id")):
+                raise ValueError()
+            if item.get("room") is not None and not isinstance(item["room"], str):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            raise HTTPException(422, "Перевірте формат даних, дату та номер пари") from None
     for item in substitutions:
         required = ("date", "lesson_number", "group_id", "subject_id", "teacher_id")
         if any(item.get(key) in (None, "", 0) for key in required):
@@ -94,6 +107,9 @@ async def update_import_changes(
     if len(cells) != len(set(cells)):
         raise HTTPException(status_code=422, detail="Для однієї клітинки може бути лише одна імпортована зміна")
     draft.data = {**(draft.data or {}), "substitutions": substitutions, "cancelled": cancelled}
+    with db.no_autoflush:
+        await _check_draft_access(db, draft, current_user)
+    draft.revision += 1
     await db.commit()
     return {"status": "saved"}
 
@@ -113,10 +129,8 @@ async def list_drafts(
             if d.draft_type == "import" and d.data:
                 import_scope = d.data.get("import_scope") or {}
                 draft_groups = {int(v) for v in import_scope.get("group_ids", [])}
-                if not draft_groups:
-                    subs = d.data.get("substitutions", [])
-                    cancels = d.data.get("cancelled", [])
-                    draft_groups = {int(item["group_id"]) for item in [*subs, *cancels] if item.get("group_id") is not None}
+                for field in ("substitutions", "cancelled"):
+                    draft_groups.update(int(item["group_id"]) for item in d.data.get(field, []) if item.get("group_id"))
             else:
                 slots = (await db.scalars(select(ScheduleSlot).where(ScheduleSlot.draft_id == d.id).options(selectinload(ScheduleSlot.curriculum)))).all()
                 draft_groups = {s.curriculum.group_id for s in slots if s.curriculum}
@@ -144,6 +158,8 @@ async def get_draft(
 @router.get("/{id}/preview")
 async def get_draft_preview(
     id: int,
+    target_version_id: int | None = None,
+    mode: Literal["all", "explicit_only", "substitutions_only"] = "all",
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_roles("admin", "editor"))
 ):
@@ -152,9 +168,8 @@ async def get_draft_preview(
         raise HTTPException(status_code=404, detail="Чернетку розкладу не знайдено")
     await _check_draft_access(db, draft, current_user)
         
-    # Simplified preview just returns draft info and revision for T20 check.
-    # In a full implementation, this could return the projected schedule overlay.
     return {
+        **await review(db, draft, target_version_id, mode),
         "id": draft.id,
         "name": draft.name,
         "draft_type": draft.draft_type,
@@ -598,6 +613,7 @@ async def publish_draft(
     expected_revision: int = Query(...),
     force: bool = Query(False),
     mode: str = Query("all", pattern="^(all|substitutions_only|explicit_only)$"),
+    fingerprint: str | None = None,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_roles("admin", "editor"))
 ):
@@ -625,6 +641,10 @@ async def publish_draft(
     mode_str = mode if isinstance(mode, str) else getattr(mode, "default", "all")
     if not isinstance(mode_str, str):
         mode_str = "all"
+
+    latest = await review(db, draft, target_version_id, mode_str)
+    if (fingerprint or latest["warnings"]) and fingerprint != latest["fingerprint"]:
+        raise HTTPException(409, "Розклад змінився або є накладки. Перевірте попередній перегляд ще раз.")
 
     # 1. SPECIAL PATH: IMPORT DRAFTS NEVER TOUCH PERMANENT SCHEDULE (Schedule table)
     if draft.draft_type == "import":
@@ -676,27 +696,7 @@ async def publish_draft(
             .values(status="archived")
         )
 
-        substitutions = (draft.data or {}).get("substitutions", [])
-        cancelled_lessons = (draft.data or {}).get("cancelled", [])
-
-        # Filter according to mode:
-        if mode_str == "explicit_only":
-            substitutions = [
-                s for s in substitutions
-                if (s.get("is_explicit_substitution") or s.get("is_substitution")) and not s.get("is_equal_to_base")
-            ]
-            cancelled_lessons = []
-        elif mode_str == "substitutions_only":
-            substitutions = [
-                s for s in substitutions
-                if not s.get("is_equal_to_base")
-            ]
-            cancelled_lessons = []
-        else:  # "all"
-            substitutions = [
-                s for s in substitutions
-                if not s.get("is_equal_to_base")
-            ]
+        substitutions, cancelled_lessons = import_rows(draft.data or {}, mode_str)
 
         import_scope = (draft.data or {}).get("import_scope") or {}
         scope_dates = {
@@ -773,7 +773,9 @@ async def publish_draft(
         manual_cells: set[tuple[int, date, int | None]] = set()
         override_cells: set[tuple[int, date, int | None]] = set()
         max_versions: dict[tuple[int, date, int | None], int] = {}
-        if scope_dates and scope_group_ids:
+        changed_dates = scope_dates | {date.fromisoformat(r["date"]) for r in [*substitutions, *cancelled_lessons]}
+        changed_groups = scope_group_ids | {r["group_id"] for r in [*substitutions, *cancelled_lessons]}
+        if changed_dates and changed_groups:
             manual_rows = (
                 await db.execute(
                     select(
@@ -781,8 +783,8 @@ async def publish_draft(
                         ImportedScheduleChange.date,
                         ImportedScheduleChange.lesson_number,
                     ).where(
-                        ImportedScheduleChange.date.in_(scope_dates),
-                        ImportedScheduleChange.group_id.in_(scope_group_ids),
+                        ImportedScheduleChange.date.in_(changed_dates),
+                        ImportedScheduleChange.group_id.in_(changed_groups),
                         ImportedScheduleChange.is_published.is_(True),
                         ImportedScheduleChange.manually_edited.is_(True),
                     )
@@ -797,8 +799,8 @@ async def publish_draft(
                         ScheduleOverride.date,
                         ScheduleOverride.lesson_number,
                     ).where(
-                        ScheduleOverride.date.in_(scope_dates),
-                        ScheduleOverride.group_id.in_(scope_group_ids),
+                        ScheduleOverride.date.in_(changed_dates),
+                        ScheduleOverride.group_id.in_(changed_groups),
                     )
                 )
             ).all()
@@ -813,8 +815,8 @@ async def publish_draft(
                         func.max(ImportedScheduleChange.version),
                     )
                     .where(
-                        ImportedScheduleChange.date.in_(scope_dates),
-                        ImportedScheduleChange.group_id.in_(scope_group_ids),
+                        ImportedScheduleChange.date.in_(changed_dates),
+                        ImportedScheduleChange.group_id.in_(changed_groups),
                     )
                     .group_by(
                         ImportedScheduleChange.group_id,
@@ -1006,7 +1008,7 @@ async def publish_draft(
         
         schedule_ids = (await db.scalars(schedule_ids_query)).all()
         if schedule_ids:
-            await db.execute(delete(ScheduleOverride).where(ScheduleOverride.schedule_id.in_(schedule_ids)))
+            await db.execute(update(ScheduleOverride).where(ScheduleOverride.schedule_id.in_(schedule_ids)).values(schedule_id=None))
             
         delete_query = delete(Schedule).where(Schedule.group_id.in_(group_ids))
         if target_version_id is not None:

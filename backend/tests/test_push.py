@@ -86,8 +86,11 @@ async def test_push_registration_delivery_and_revocation(monkeypatch):
         response = await client.post("/api/push/subscribe", json=data)
         assert response.status_code == 200
         assert (await client.post("/api/push/subscribe", json={**data, "token": "b" * 64})).status_code == 409
+        from app.services import cache_rev
+        revision = cache_rev.get_schedule_cache_rev()
         await push.tick()
         await push.tick()
+        assert cache_rev.get_schedule_cache_rev() == revision
         assert len(requests) == 1
         assert (await client.post("/api/push/test", json={"token": "b" * 64})).status_code == 404
         assert len(requests) == 1
@@ -131,6 +134,8 @@ async def test_alerts_include_short_days_and_both_teachers(monkeypatch):
     monkeypatch.setattr(push, "get_bell_times", bells)
     monkeypatch.setattr(push.settings_service, "get_shortened_dates_set", short)
     dates, by_scope = await push.read_schedule(None, today.date())
+    _, filtered = await push.read_schedule(None, today.date(), {"teacher:22"})
+    assert set(filtered) == {"teacher:22"}
     assert len(dates) == 5 and dates[-1] == "2026-12-14"
     assert set(by_scope) == {"group:12", "teacher:21", "teacher:22"}
     device = PushDevice(history={}, preferences={"minutes": 10, "changes": False, "deadlines": []})

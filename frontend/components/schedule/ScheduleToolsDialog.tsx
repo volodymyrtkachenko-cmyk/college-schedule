@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Lesson, ScheduleResponse } from "../../lib/api";
 import { calendarDateIsoToUtcDate, UKR_DAY_MONTH_LONG_FMT, UKR_WEEKDAY_LONG_FMT } from "../../lib/date";
 import { buildTelegramShareText, formatLessonCount } from "../../lib/format";
@@ -115,6 +115,14 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
   const shareUrl = scheduleShareUrl(mode, mode === "student" ? groupName : teacherName,
     selected?.date ?? week[0]?.date, wholeWeek);
   const feed = calendarSubscription(mode, mode === "student" ? groupId : teacherId, subgroup);
+  const [picture, setPicture] = useState<File | null>(null);
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (!picture) return;
+    const link = URL.createObjectURL(picture);
+    setUrl(link);
+    return () => URL.revokeObjectURL(link);
+  }, [picture]);
   const [copied, setCopied] = useState(false);
   const [manualCopy, setManualCopy] = useState(false);
   const options = { subgroup, currentTeacherId: teacherId };
@@ -139,11 +147,11 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
         downloadCalendar(calendar.content, "dfkr-" + (selected?.date ?? "week-" + week[0].date));
       } else if (kind === "image") {
         const images = await import("../../lib/shareImage");
-        const result = selected
-          ? await images.shareScheduleAsImage(selected, mode, owner, currentWeekNumber, resolvedTheme, options)
-          : await images.shareWeekScheduleAsImage(week, mode, owner, weekRange, currentWeekNumber, resolvedTheme, options);
-        if (result === "copied") message = "Зображення скопійовано";
-        if (result === "downloaded") message = "Зображення завантажено";
+        const blob = selected
+          ? await images.generateScheduleCardBlob(selected, mode, owner, currentWeekNumber, resolvedTheme, options)
+          : await images.generateWeekScheduleCardBlob(week, mode, owner, weekRange, currentWeekNumber, resolvedTheme, options);
+        setPicture(new File([blob], "dfkr-" + (selected?.date ?? "week-" + week[0].date) + ".png", {type:"image/png"}));
+        return;
       } else {
         const text = selected ? buildTelegramShareText(selected, mode, currentWeekNumber, owner, options) : formatWeekShareText(context);
         try {
@@ -162,6 +170,29 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
       setBusy(false);
     }
   }
+
+  if (picture) return <div className="px-4 pb-5 overflow-y-auto space-y-3">
+    {url && <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className="w-full max-h-[48dvh] object-contain" src={url} alt={"Розклад · " + owner + " · " + (selected ? dayLabel(selected.date) : weekRange)} />
+      <div className="grid grid-cols-2 gap-2">
+        <a className={shareButton + " col-span-2 bg-sys-accentSolid text-sys-onAccent hover:!bg-sys-accentSolid"} download={picture.name} href={url}>Завантажити PNG</a>
+        {navigator.canShare?.({files:[picture]}) && <button type="button" className={shareButton} onClick={async () => {
+          try { await navigator.share({files:[picture], title:owner}); }
+          catch (e) { if (!(e instanceof Error && e.name === "AbortError")) setError("Завантажте PNG і надішліть файл вручну."); }
+        }}>Поділитися</button>}
+        {navigator.clipboard && "ClipboardItem" in window && <button type="button" className={shareButton} onClick={async () => {
+          try {
+            await navigator.clipboard.write([new ClipboardItem({"image/png": picture})]);
+            showToast("Зображення скопійовано", "success");
+            onClose();
+          } catch { setError("Не вдалося скопіювати. Завантажте PNG."); }
+        }}>Копіювати PNG</button>}
+        <button type="button" className={shareButton} onClick={() => { setPicture(null); setUrl(""); setError(""); }}>Назад</button>
+      </div>
+    </>}
+    {error && <p role="alert" className="text-sm text-sys-status-dangerText">{error}</p>}
+  </div>;
 
   return (
     <div className="px-4 pb-5 sm:px-5 overflow-y-auto">
@@ -233,6 +264,8 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
               catch { setError("Виділіть і скопіюйте адресу підписки вручну."); }
             }}>{copied ? "Адресу скопійовано" : "Скопіювати адресу"}</button>
             <a href={feed.replace(/^https?:/, "webcal:")} className={shareButton + " px-3"}>Apple Calendar</a>
+            <a href={"https://calendar.google.com/calendar/render?cid=" + encodeURIComponent(feed.replace(/^https?:/, "webcal:"))}
+              target="_blank" rel="noopener noreferrer" className={shareButton + " px-3"}>Google Календар</a>
           </div>
           <p className="pb-3 text-xs text-sys-text-secondary">
             У Google Календарі на комп’ютері виберіть «Інші календарі» → «+» → «За URL-адресою» та вставте адресу.

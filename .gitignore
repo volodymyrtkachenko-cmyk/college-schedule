@@ -65,3 +65,7 @@ frontend_components.txt
 classroom_code.txt
 classroom_complete_bundle.txt
 college-schedule/
+
+*.dump
+*.partial
+*.sql.gz

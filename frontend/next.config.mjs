@@ -16,7 +16,7 @@ const withPwa = withPWAInit({
     runtimeCaching: [
       {
         // These responses depend on credentials. Only the application can select the correct offline copy.
-        urlPattern: ({ url }) => /^\/api\/(?:schedule(?:-versions)?|classroom|push|auth|health)(?:\/|$)/.test(url.pathname),
+        urlPattern: ({ url }) => /^\/api\/(?:schedule(?:-versions)?|classroom|push|auth|health|drafts)(?:\/|$)/.test(url.pathname),
         handler: "NetworkOnly",
       },
       {

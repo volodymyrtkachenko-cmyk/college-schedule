@@ -47,7 +47,13 @@ async def system_status(db: AsyncSession = Depends(get_db), _=Depends(admin)):
     synced = await db.scalar(select(func.max(ClassroomCredential.last_synced_at)))
     errors = await db.scalar(select(func.count()).select_from(ClassroomCredential).where(
         ClassroomCredential.is_active.is_(True), ClassroomCredential.last_error.is_not(None)))
-    return {"push": bool(public_key()), "tick": data.get("push_last_tick"),
+    from app.analytics import operations_summary
+    metrics = operations_summary()
+    names = dict((await db.execute(select(Group.id, Group.name).where(
+        Group.id.in_([gid for gid, _ in metrics["popular"]])))).all())
+    metrics["popular"] = [{"name": names[gid], "count": count}
+                          for gid, count in metrics["popular"] if gid in names]
+    return {"metrics": metrics, "push": bool(public_key()), "tick": data.get("push_last_tick"),
             "devices": await db.scalar(select(func.count()).select_from(PushDevice)),
             "classroom": iso(synced), "errors": errors, "checked": last.get("checked_at"),
             "status": last.get("status")}

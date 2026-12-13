@@ -954,6 +954,18 @@ async def _do_import(db: AsyncSession, weeks: int, error_id: str, actor_id: int 
         current_matches = await matches_published_schedule(db, payload, weeks)
         auto_publish_unchanged = unchanged or current_matches or last_pub_matches
 
+        if import_settings["auto_publish"] and not auto_publish_unchanged and auto_publish_substitutions:
+            from app.services.publication_review import review
+            proposal = ScheduleDraft(draft_type="import", data={
+                **payload, "substitutions": auto_publish_substitutions, "cancelled": [],
+            })
+            warnings = (await review(db, proposal))["warnings"]
+            if warnings:
+                is_anomaly = payload["is_anomaly"] = True
+                anomaly_reasons.extend(warnings[:10])
+                if len(warnings) > 10:
+                    anomaly_reasons.append(f"Ще накладок · {len(warnings)-10}")
+
         auto_published = False
         publication_id = None
         draft_id = None

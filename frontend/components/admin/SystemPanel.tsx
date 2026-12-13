@@ -6,6 +6,7 @@ import { invalidateScheduleCache } from "../../lib/hooks";
 import { PageHeader } from "./PageHeader";
 
 type Health = {
+  metrics?: {requests:number; failures:number; latency:number; uptime:number; popular:{name:string; count:number}[]};
   push: boolean; devices: number; tick: string | null; classroom: string | null;
   errors: number; checked: string | null; status: string | null;
 };
@@ -80,6 +81,19 @@ export default function SystemPanel({ history }: {history: boolean}) {
         <p className="mt-2 text-xs text-sys-text-secondary">{description}</p>
       </section>)}
     </div>}
+    {health?.metrics && <section className={panel}>
+      <h2 className="font-bold">Запити до сервера</h2>
+      <p className="mt-1 text-sys-text-secondary">За {Math.floor(health.metrics.uptime / 60)} хв від запуску процесу · {health.metrics.requests} запитів · у середньому {health.metrics.latency} мс</p>
+      <p className={health.metrics.failures ? "text-sys-status-warnText" : ""}>Помилки сервера (5xx) · {health.metrics.failures}</p>
+      <h3 className="mt-4 font-semibold">Найчастіше завантажені розклади груп</h3>
+      <p className="text-xs text-sys-text-secondary mt-1">Відповіді API за тиждень, включно з автоматичними оновленнями. Повторні запити враховуються. Лічильники скидаються після перезапуску.</p>
+      {health.metrics.popular.length === 0 && <p className="mt-3">Даних ще немає</p>}
+      <ol className="mt-3 space-y-2">{health.metrics.popular.map(g => <li key={g.name} className="flex items-center gap-4">
+        <span className="w-24 truncate">{g.name}</span>
+        <progress className="flex-1 min-w-0 accent-sys-accent" aria-label={g.name} value={g.count} max={health.metrics!.popular[0].count} />
+        <strong>{g.count}</strong>
+      </li>)}</ol>
+    </section>}
     {history && !rows.length && !busy && !error && <p>Записів ще немає. Нові редагування з’являться тут.</p>}
     {rows.map(row => <section key={row.operation} className={panel}>
       <h2 className="font-bold">{row.action} · №{row.id}</h2>

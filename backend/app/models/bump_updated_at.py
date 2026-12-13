@@ -6,7 +6,7 @@ from app.models.entities import Schedule, ScheduleOverride, ImportedScheduleChan
 from app.models.lesson_notes import LessonOccurrenceNote
 
 # Internal diagnostic/heartbeat keys stored in `settings` that never alter schedules.
-_NON_SCHEDULE_SETTING_KEYS = {"classroom_auto_sync_heartbeat"}
+_NON_SCHEDULE_SETTING_KEYS = {"classroom_auto_sync_heartbeat", "push_last_tick"}
 
 # Tables whose rows are scoped to one group (have group_id). Notes are attached
 # after projection, so they invalidate HTTP/ETag revisions but not the projection cache.

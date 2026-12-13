@@ -223,6 +223,8 @@ async def test_publication_author_is_visible_to_admin_only(client_and_sessions):
     response = await client.get(path)
     assert response.status_code == 200
     assert response.json()[0]["actor_name"] is None
+    for resource in ("system", "edits"):
+        assert (await client.get(f"/api/health/{resource}")).status_code == 403
 
 
 @pytest.mark.anyio
@@ -235,7 +237,12 @@ async def test_edit_log_guard_and_restore(client_and_sessions):
     for room in ("101", "202"):
         reply = await client.post("/api/schedule/dated/replace", json={**payload, "room": room})
         assert reply.status_code == 200
-    assert (await client.get("/api/health/system")).status_code == 200
+    from app.analytics import record_group_read
+    record_group_read(1)
+    status = await client.get("/api/health/system")
+    assert status.status_code == 200
+    assert "no-store" in status.headers["Cache-Control"]
+    assert set(status.json()["metrics"]["popular"][0]) == {"name", "count"}
     url = "/api/health/edits"
     current, previous = (await client.get(url)).json()
     assert "101" in current["changes"][0]["before"] and "202" in current["changes"][0]["after"]

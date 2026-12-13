@@ -1,59 +1,100 @@
-import os
-import subprocess
-import datetime
+"""Create a PostgreSQL public-schema archive and verify it in a disposable cluster."""
 import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import subprocess
+import tempfile
 
-def create_backup(output_dir="backups"):
-    db_url = os.environ.get("DATABASE_URL")
-    if not db_url:
-        print("Error: DATABASE_URL environment variable is missing.")
-        exit(1)
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
 
-    os.makedirs(output_dir, exist_ok=True)
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_file = os.path.join(output_dir, f"backup_{timestamp}.sql.gz")
+# No credentials, service files or ambient database selection in restore commands.
+DEBUG = False
+ENV = {"PATH": os.environ["PATH"], "LC_ALL": "C", "PGCONNECT_TIMEOUT": "10"}
 
-    try:
-        # Check pg_dump version first
-        version_result = subprocess.run(["pg_dump", "--version"], capture_output=True, text=True, check=True)
-        print(f"Using {version_result.stdout.strip()}")
-    except FileNotFoundError:
-        print("Error: pg_dump not found. Ensure postgresql-client is installed.")
-        exit(127)
 
-    # Run pg_dump and gzip the output
-    print(f"Starting backup to {output_file}...")
-    
-    # Use PGPASSWORD trick if URL parsing is tricky, but pg_dump accepts connection strings directly!
-    # Strip pooler / pgbouncer specific args if needed, but standard connection string is fine
-    dump_cmd = ["pg_dump", "-d", db_url, "--clean", "--if-exists", "--no-owner", "--no-privileges"]
-    
-    try:
-        with open(output_file, "wb") as f_out:
-            # Pipe to gzip
-            p1 = subprocess.Popen(dump_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            p2 = subprocess.Popen(["gzip", "-c"], stdin=p1.stdout, stdout=f_out)
-            p1.stdout.close()
-            p2.communicate()
-            
-            p1.wait()
-            if p1.returncode != 0:
-                print(f"Error during pg_dump: {p1.stderr.read().decode('utf-8')}")
-                exit(p1.returncode)
-                
-            print(f"Backup completed successfully: {output_file}")
-            
-            # Print file size
-            size_mb = os.path.getsize(output_file) / (1024 * 1024)
-            print(f"Size: {size_mb:.2f} MB")
-            
-    except Exception as e:
-        print(f"Backup failed: {e}")
-        exit(1)
+def run(*cmd, env=None, stdout_file=subprocess.DEVNULL):
+    subprocess.run(cmd, env=env or ENV, check=True, timeout=1800,
+                   stdout=stdout_file, stderr=None if DEBUG else subprocess.DEVNULL)
+
+
+@contextmanager
+def disposable():
+    with tempfile.TemporaryDirectory(prefix="pg-", dir="/tmp") as root:
+        data = str(Path(root) / "data")
+        run("initdb", "-D", data, "-E", "UTF8", "-U", "restore", "--auth-local=trust", "--auth-host=reject")
+        run("pg_ctl", "-D", data, "-l", str(Path(root) / "pg.log"),
+            "-o", f"-k {root} -c listen_addresses='' -c unix_socket_permissions=0700", "-w", "start")
+        try:
+            yield dict(host=root, user="restore", dbname="postgres")
+        finally:
+            run("pg_ctl", "-D", data, "-m", "fast", "-w", "stop")
+
+
+def pg_env(connection):
+    allowed = {"host", "port", "user", "dbname", "password", "sslmode", "sslrootcert",
+               "sslcert", "sslkey", "connect_timeout", "channel_binding"}
+    if connection.keys() - allowed or not connection.get("host") or not connection.get("dbname"):
+        raise ValueError("Use a direct PostgreSQL connection with explicit host and database")
+    return {**ENV, **{"PG" + ("DATABASE" if k == "dbname" else k.upper()): v for k, v in connection.items()}}
+
+
+def counts(conn):
+    tables = conn.execute("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename").fetchall()
+    if not tables:
+        raise ValueError("Empty public schema")
+    return {name: conn.execute(sql.SQL("SELECT count(*) FROM public.{}").format(
+        sql.Identifier(name))).fetchone()[0] for name, in tables}
+
+
+def create_backup(directory, source):
+    env = pg_env(source)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    final = directory / f"schedule-{stamp}.dump"
+    with tempfile.NamedTemporaryFile(dir=directory, suffix=".partial") as tmp:
+        with psycopg.connect(**source, connect_timeout=10) as db:
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            snapshot = db.execute("SELECT pg_export_snapshot()").fetchone()[0]
+            expected = counts(db)
+            run("pg_dump", "-Fc", "--no-password", "--schema=public", "--no-owner",
+                "--no-privileges", "--snapshot", snapshot, env=env, stdout_file=tmp)
+        with disposable() as scratch:
+            run("pg_restore", "--no-password", "--no-owner", "--no-privileges",
+                "--clean", "--if-exists", "--exit-on-error", "-d", "postgres", tmp.name, env=pg_env(scratch))
+            with psycopg.connect(**scratch) as db:
+                if counts(db) != expected:
+                    raise ValueError("Restore mismatch")
+        os.link(tmp.name, final)
+    print(f"Verified restore ({len(expected)} tables) · {final.name}")
+
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Create a PostgreSQL database backup.")
-    parser.add_argument("--dir", default="/data/backups", help="Directory to save the backup")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dir", type=Path, default=Path("/data/backups"))
+    parser.add_argument("--self-test", action="store_true", help="Use only disposable clusters and mock data")
     args = parser.parse_args()
-    
-    create_backup(args.dir)
+    # Never inherit libpq overrides (especially PGHOSTADDR) for the test cluster.
+    for key in list(os.environ):
+        if key.startswith("PG"):
+            os.environ.pop(key)
+    DEBUG = args.self_test
+    try:
+        if args.self_test:
+            with disposable() as source, tempfile.TemporaryDirectory() as directory:
+                with psycopg.connect(**source) as db:
+                    db.execute("CREATE TABLE groups(id serial PRIMARY KEY, name text NOT NULL)")
+                    db.execute("CREATE TABLE lessons(group_id int REFERENCES groups, title text)")
+                    db.execute("INSERT INTO groups(name) VALUES ('Демо')")
+                    db.execute("INSERT INTO lessons VALUES (1,'Алгебра'),(1,'Мова')")
+                create_backup(Path(directory), source)
+        else:
+            url = os.environ.pop("DATABASE_URL").replace("postgresql+psycopg://", "postgresql://", 1)
+            create_backup(args.dir, conninfo_to_dict(url))
+    except Exception as exc:
+        if args.self_test:
+            raise
+        raise SystemExit(f"Backup failed ({type(exc).__name__}). Check database access, PostgreSQL binaries and disk space.") from None

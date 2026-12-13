@@ -1,6 +1,7 @@
 "use client";
+import { PublicationReview } from "./PublicationReview";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   api,
   AcademicTermRecord,
@@ -19,6 +20,7 @@ import { PageHeader } from "./PageHeader";
 
 const draftStatusLabels: Record<string, string> = {
   DRAFT: "Чернетка",
+  draft: "Чернетка",
   GENERATING: "Створюється",
   pending: "Імпорт на розгляді",
   published: "Опубліковано",
@@ -81,7 +83,6 @@ export function GeneratorPanel() {
   const [activeWeek, setActiveWeek] = useState<"numerator" | "denominator">("numerator");
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
   const [draftToDelete, setDraftToDelete] = useState<DraftRecord | null>(null);
-  const [publishingId, setPublishingId] = useState<number | null>(null);
   const [moving, setMoving] = useState(false);
   const [draftToPublish, setDraftToPublish] = useState<DraftRecord | null>(null);
   const [publishTargetVersionId, setPublishTargetVersionId] = useState<number | null>(null);
@@ -95,9 +96,32 @@ export function GeneratorPanel() {
     (generatingJob ? drafts.find((d) => d.id === generatingJob.id) : undefined);
   const isGeneratingActive = generating || drafts.some((d) => d.status === "GENERATING");
 
+  const loadDrafts = useCallback(async () => {
+    try {
+      const session = await api.auth.ensureAuthenticated();
+      const [res, versionsRes, termsRes, activeTermRes] = await Promise.all([
+        api.generator.listDrafts(session.access_token),
+        api.scheduleVersions.list(),
+        api.terms.list(),
+        api.terms.active().catch(() => null),
+      ]);
+      setVersions(versionsRes);
+      setTerms(termsRes);
+      setSelectedGenTermId(current => current ?? activeTermRes?.id ?? termsRes[0]?.id ?? null);
+      // Import reviews have their own workflow and must not appear as generated schedule drafts.
+      setDrafts(res.filter(
+        (draft) => draft.draft_type !== "import" && !draft.name.startsWith("Імпорт "),
+      ));
+    } catch(err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadDrafts();
-  }, []);
+  }, [loadDrafts]);
 
   useEffect(() => {
     if (!isGeneratingActive) {
@@ -113,35 +137,10 @@ export function GeneratorPanel() {
   useEffect(() => {
     if (!isGeneratingActive || showGenModal) return;
     const interval = setInterval(() => {
-      loadDrafts();
+      if (!document.hidden) void loadDrafts();
     }, 1500);
     return () => clearInterval(interval);
-  }, [isGeneratingActive, showGenModal]);
-
-  async function loadDrafts() {
-    try {
-      const session = await api.auth.ensureAuthenticated();
-      const [res, versionsRes, termsRes, activeTermRes] = await Promise.all([
-        api.generator.listDrafts(session.access_token),
-        api.scheduleVersions.list(),
-        api.terms.list(),
-        api.terms.active().catch(() => null),
-      ]);
-      setVersions(versionsRes);
-      setTerms(termsRes);
-      if (selectedGenTermId === null) {
-        setSelectedGenTermId(activeTermRes?.id ?? termsRes[0]?.id ?? null);
-      }
-      // Import reviews have their own workflow and must not appear as generated schedule drafts.
-      setDrafts(res.filter(
-        (draft) => draft.draft_type !== "import" && !draft.name.startsWith("Імпорт "),
-      ));
-    } catch(err: any) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
+  }, [isGeneratingActive, showGenModal, loadDrafts]);
 
   async function loadSlots(d: DraftRecord) {
     try {
@@ -271,27 +270,6 @@ export function GeneratorPanel() {
       setToast(err.message, "error");
     } finally {
       setDraftToDelete(null);
-    }
-  }
-
-  async function handleConfirmPublish() {
-    if (!draftToPublish) return;
-    try {
-      setPublishingId(draftToPublish.id);
-      const session = await api.auth.ensureAuthenticated();
-      await api.generator.publish(
-        draftToPublish.id,
-        session.access_token,
-        publishTargetVersionId || undefined,
-        draftToPublish.revision || 1
-      );
-      setToast("Розклад опубліковано.", "success");
-      setDraftToPublish(null);
-      await loadDrafts();
-    } catch(err: any) {
-      setToast(err.message, "error");
-    } finally {
-      setPublishingId(null);
     }
   }
 
@@ -1924,7 +1902,7 @@ export function GeneratorPanel() {
                       ) : (
                         <span className={`px-2 py-0.5 rounded text-xs font-bold tracking-wider ${
                           d.status === 'published' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' :
-                          (d.status === 'DRAFT' || d.status === 'pending') ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' :
+                          (d.status.toUpperCase() === 'DRAFT' || d.status === 'pending') ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' :
                           (d.status === 'FAILED' || d.status === 'TIMEOUT' || d.status === 'INFEASIBLE') ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400' :
                           'bg-gray-500/10 text-gray-700 dark:text-gray-400'
                         }`}>
@@ -1948,7 +1926,7 @@ export function GeneratorPanel() {
                         ) : (
                           <button onClick={() => loadSlots(d)} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-sys-accent/10 text-sys-accent hover:bg-sys-accent/20 transition">Переглянути</button>
                         )}
-                        {d.status === 'DRAFT' && (
+                        {d.status.toUpperCase() === 'DRAFT' && (
                            <button onClick={() => { setDraftToPublish(d); setPublishTargetVersionId(targetVersionId); }} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/25 transition">Опублікувати</button>
                         )}
                         {d.status !== 'published' && d.status !== 'GENERATING' && (
@@ -2003,7 +1981,7 @@ export function GeneratorPanel() {
                     ) : (
                       <span className={`px-2 py-0.5 rounded text-[11px] font-bold tracking-wider ${
                         d.status === 'published' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' :
-                        (d.status === 'DRAFT' || d.status === 'pending') ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' :
+                        (d.status.toUpperCase() === 'DRAFT' || d.status === 'pending') ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' :
                         (d.status === 'FAILED' || d.status === 'TIMEOUT' || d.status === 'INFEASIBLE') ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400' :
                         'bg-gray-500/10 text-gray-700 dark:text-gray-400'
                       }`}>
@@ -2039,7 +2017,7 @@ export function GeneratorPanel() {
                       Переглянути
                     </button>
                   )}
-                  {d.status === 'DRAFT' && (
+                  {d.status.toUpperCase() === 'DRAFT' && (
                     <button
                       onClick={() => { setDraftToPublish(d); setPublishTargetVersionId(targetVersionId); }}
                       className="flex-1 min-h-[44px] px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/25 transition flex items-center justify-center"
@@ -2211,82 +2189,14 @@ export function GeneratorPanel() {
       )}
 
       {/* Publish Modal with Target Version Choice */}
-      {draftToPublish && (
-        <div
-          className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-sm"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setDraftToPublish(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Опублікувати розклад"
-            className="flex max-h-[92dvh] w-full max-w-md flex-col rounded-t-2xl sm:rounded-2xl border border-sys-border bg-sys-card shadow-2xl overflow-hidden pb-safe animate-in slide-in-from-bottom-4 duration-200"
-          >
-            <div className="flex items-center justify-between border-b border-sys-border/50 bg-sys-card px-5 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-700 dark:text-emerald-400">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-sys-text-primary">Опублікувати розклад</h3>
-                  <p className="text-xs text-sys-text-secondary mt-0.5">Чернетка «{draftToPublish.name}»</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDraftToPublish(null)}
-                className="w-8 h-8 flex items-center justify-center rounded-lg text-sys-text-secondary hover:bg-slate-100 dark:hover:bg-white/5 hover:text-sys-text-primary text-base transition-colors"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 overflow-y-auto">
-              <p className="text-sm text-sys-text-secondary">
-                Цей розклад буде записано як діючий для обраної версії. Всі поточні заняття у вибраній версії буде оновлено.
-              </p>
-
-              <div>
-                <label className="form-label text-sys-text-secondary mb-1">
-                  Цільова версія розкладу:
-                </label>
-                <select
-                  value={publishTargetVersionId || ""}
-                  onChange={(e) => setPublishTargetVersionId(e.target.value ? Number(e.target.value) : null)}
-                  className="form-control w-full bg-sys-bg text-sm"
-                >
-                  <option value="">Поточна активна версія</option>
-                  {versions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name} {v.is_active ? "(діє зараз)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 border-t border-sys-border/50 bg-sys-bg/80 px-5 py-3.5">
-              <button
-                type="button"
-                onClick={() => setDraftToPublish(null)}
-                className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] rounded-lg border border-sys-border bg-sys-card px-4 py-2 text-sm font-semibold text-sys-text-primary hover:bg-slate-100 dark:hover:bg-white/5 transition-colors"
-              >
-                Скасувати
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmPublish}
-                disabled={publishingId === draftToPublish.id}
-                className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] flex items-center justify-center gap-2 rounded-lg bg-emerald-500 px-6 py-2 text-sm font-semibold text-white shadow-xs hover:opacity-95 disabled:opacity-50 transition-opacity"
-              >
-                {publishingId === draftToPublish.id ? "Публікація..." : "Опублікувати розклад"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {draftToPublish && <PublicationReview id={draftToPublish.id}
+        versions={draftToPublish.draft_type === "import" ? undefined : versions}
+        initial={draftToPublish.draft_type === "import" ? null : publishTargetVersionId}
+        close={() => setDraftToPublish(null)} published={() => {
+          setToast("Розклад опубліковано.", "success");
+          setDraftToPublish(null);
+          void loadDrafts();
+        }} />}
 
       <ConfirmModal
         isOpen={draftToDelete !== null}

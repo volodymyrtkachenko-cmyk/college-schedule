@@ -78,7 +78,7 @@ async def unregister(db, token: str):
         await db.commit()
 
 
-async def read_schedule(db, today: date):
+async def read_schedule(db, today: date, scopes=None):
     # Fetch once for the entire worker, irrespective of the number of devices.
     monday = today - timedelta(days=today.weekday())
     standard = await get_bell_times(db)
@@ -86,6 +86,8 @@ async def read_schedule(db, today: date):
     by_scope = defaultdict(lambda: defaultdict(list))
     dates = []
     for start in (monday, monday + timedelta(days=7)):
+        if start + timedelta(days=4) < today or start >= today + timedelta(days=7):
+            continue
         _, days = await fetch_week_schedule(db, start)
         for offset in range(5):
             day = start + timedelta(days=offset)
@@ -97,14 +99,19 @@ async def read_schedule(db, today: date):
             for item in days.get(offset + 1, []):
                 if item.is_cancelled:
                     continue
+                keys = [f"group:{item.group_id}"] + [
+                    f"teacher:{t}" for t in {item.teacher_id, item.second_teacher_id} - {None}]
+                if scopes is not None:
+                    keys = [key for key in keys if key in scopes]
+                    if not keys:
+                        continue
                 time = item.time or "-".join(bells.get(item.lesson_number, ()))
                 row = (item.lesson_number, time, item.subject_name, item.teacher_name,
                        item.room, item.group_id, item.is_replacement, item.event_title,
                        item.second_teacher_id, item.room,
                        getattr(item, "teacher_room", None), getattr(item, "second_teacher_room", None))
-                by_scope[f"group:{item.group_id}"][iso].append(row)
-                for teacher in {item.teacher_id, item.second_teacher_id} - {None}:
-                    by_scope[f"teacher:{teacher}"][iso].append(row)
+                for key in keys:
+                    by_scope[key][iso].append(row)
     return dates, by_scope
 
 
@@ -267,7 +274,7 @@ async def tick():
     async with async_session_factory() as db:
         devices = (await db.scalars(select(PushDevice))).all()
         if devices:
-            dates, schedule = await read_schedule(db, now.date())
+            dates, schedule = await read_schedule(db, now.date(), {d.scope for d in devices})
         else:
             dates, schedule = [], {}
 

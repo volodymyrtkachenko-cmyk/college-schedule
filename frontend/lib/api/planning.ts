@@ -213,11 +213,13 @@ export const apiGenerator = {
     expectedRevision?: number,
     force?: boolean,
     mode?: "all" | "substitutions_only" | "explicit_only",
+    fingerprint?: string,
   ): Promise<{ status?: string; publication_id?: number | null; message?: string }> => {
     let url = `/api/drafts/${id}/publish?`;
     if (targetVersionId) url += `target_version_id=${targetVersionId}&`;
     if (expectedRevision !== undefined) url += `expected_revision=${expectedRevision}&`;
     if (force) url += `force=true&`;
+    if (fingerprint) url += "fingerprint=" + encodeURIComponent(fingerprint) + "&";
     if (mode) url += `mode=${mode}&`;
     return request<{ status?: string; publication_id?: number | null; message?: string }>(
       url,

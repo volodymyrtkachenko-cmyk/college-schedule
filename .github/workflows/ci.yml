@@ -46,6 +46,11 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - run: pytest -q
         working-directory: backend
+      - name: Verify backup and restore with synthetic data only
+        timeout-minutes: 4
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          python backend/scripts/db_backup.py --self-test
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
