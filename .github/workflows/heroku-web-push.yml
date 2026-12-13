@@ -1,0 +1,112 @@
+name: Configure Heroku Web Push
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: heroku-web-push
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      # No checkout, third-party actions, artifacts, or secret-bearing command arguments.
+      - name: Initialize missing VAPID settings and verify the deployed public key
+        env:
+          HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
+          HEROKU_APP_NAME: ${{ secrets.HEROKU_APP_NAME }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I - <<'PY'
+          import base64
+          import hmac
+          import http.client
+          import json
+          import os
+          import time
+          from urllib.parse import quote
+
+          from cryptography.hazmat.primitives.asymmetric import ec
+          from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+          API = "my-college-schedule-api-8ffebe58b2b9.herokuapp.com"
+          SUBJECT = "https://rozklad-dfkr.pp.ua"
+
+          def b64(data):
+              return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+          def request(host, path, method="GET", data=None):
+              headers = {"Accept": "application/json", "Cache-Control": "no-cache"}
+              if host == "api.heroku.com":
+                  headers.update({
+                      "Authorization": "Bearer " + os.environ["HEROKU_API_KEY"],
+                      "Accept": "application/vnd.heroku+json; version=3",
+                      "Content-Type": "application/json",
+                  })
+              conn = http.client.HTTPSConnection(host, timeout=12)
+              try:
+                  conn.request(method, path, body=json.dumps(data) if data else None, headers=headers)
+                  response = conn.getresponse()
+                  if response.status != 200:
+                      raise SystemExit(f"{method} {host} returned HTTP {response.status}")
+                  return json.loads(response.read())
+              finally:
+                  conn.close()
+
+          def configure():
+              if not os.environ.get("HEROKU_APP_NAME") or not os.environ.get("HEROKU_API_KEY"):
+                  raise SystemExit("Missing Heroku deployment credentials.")
+              app = "/apps/" + quote(os.environ["HEROKU_APP_NAME"], safe="")
+              def heroku(path, **kwargs):
+                  return request("api.heroku.com", app + path, **kwargs)
+
+              if heroku("")["web_url"].rstrip("/") != "https://" + API:
+                  raise SystemExit("Unexpected Heroku app. No settings changed.")
+              config = heroku("/config-vars")
+              changes = {}
+              private = config.get("VAPID_PRIVATE_KEY")
+              if not private:
+                  key = ec.generate_private_key(ec.SECP256R1())
+                  private = b64(key.private_numbers().private_value.to_bytes(32, "big"))
+                  changes["VAPID_PRIVATE_KEY"] = private
+              else:
+                  raw = base64.urlsafe_b64decode(private + "===")
+                  if len(raw) != 32 or b64(raw) != private.rstrip("="):
+                      raise SystemExit("Existing VAPID key is not a raw P-256 scalar. No rotation attempted.")
+                  key = ec.derive_private_key(int.from_bytes(raw, "big"), ec.SECP256R1())
+              expected = b64(key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+              if not config.get("VAPID_SUBJECT"):
+                  changes["VAPID_SUBJECT"] = SUBJECT
+              cron = config.get("RUN_CRON", "true").strip().lower() not in {"false", "no", "0"}
+              del config
+              if changes:
+                  print("Initializing only: " + ", ".join(sorted(changes)), flush=True)
+                  heroku("/config-vars", method="PATCH", data=changes)
+              else:
+                  print("Both settings already exist. No rotation or restart.", flush=True)
+
+              for attempt in range(24):
+                  try:
+                      actual = request(API, "/api/push/key").get("publicKey") or ""
+                      if hmac.compare_digest(actual, expected):
+                          running = {d["type"] for d in heroku("/dynos") if d["state"] == "up"}
+                          if "worker" in running or (cron and "web" in running):
+                              print("Public key matches and a push process is up.")
+                              return
+                  except (OSError, http.client.HTTPException, SystemExit):
+                      pass
+                  time.sleep(5)
+              raise SystemExit("Could not verify the public key and running push process.")
+
+          try:
+              configure()
+          except Exception as error:
+              # Never log config responses or exception values containing credentials.
+              raise SystemExit("Heroku Web Push setup stopped: " + type(error).__name__) from None
+          PY
