@@ -476,7 +476,7 @@ export function DesktopToolbar({
                       Гід та довідник
                     </span>
                     <span className="block text-[11px] text-sys-text-muted leading-snug">
-                      Огляд можливостей і підказки
+                      Пошук тем і покрокові інструкції
                     </span>
                   </span>
                 </button>

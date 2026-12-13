@@ -4,8 +4,7 @@ import React, { useEffect, useState } from "react";
 import { BoltIcon } from "./ui/Icons";
 
 interface GuideDemoStageProps {
-  role: "student" | "teacher";
-  stepIdx: number;
+  topic: string;
   isOpen: boolean;
 }
 
@@ -106,8 +105,7 @@ function DemoCursor({
 }
 
 export const GuideDemoStage = React.memo(function GuideDemoStage({
-  role,
-  stepIdx,
+  topic,
   isOpen,
 }: GuideDemoStageProps) {
   const [stage, setStage] = useState<0 | 1 | 2 | 3>(0);
@@ -141,14 +139,14 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
       window.clearTimeout(t3);
       window.clearTimeout(t4);
     };
-  }, [isOpen, role, stepIdx]);
+  }, [isOpen, topic]);
 
   return (
     <div className="relative mx-auto w-full h-[236px] rounded-2xl border border-sys-border bg-sys-bg px-3.5 py-3 flex flex-col justify-center overflow-hidden [contain:layout_style_paint]">
       {/* =====================================================
           СТУДЕНТ 0: ХАБ ПРЕДМЕТА (Клік на назву -> SubjectHub)
          ===================================================== */}
-      {role === "student" && stepIdx === 0 && (
+      {topic === "subject" && (
         <div className="relative w-full max-w-[400px] mx-auto h-[196px]">
           <DemoCursor
             x={stage === 0 ? "74%" : stage <= 2 ? "38%" : "82%"}
@@ -242,7 +240,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
       {/* =====================================================
           СТУДЕНТ 1: ПІДГРУПИ (Стабільні координати без стрибків)
          ===================================================== */}
-      {role === "student" && stepIdx === 1 && (
+      {topic === "subgroup" && (
         <div className="relative w-full max-w-[400px] mx-auto h-[196px] flex flex-col justify-start pt-1">
           <DemoCursor
             x={stage === 0 ? "60%" : stage <= 2 ? "18%" : "82%"}
@@ -334,7 +332,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
       {/* =====================================================
           СТУДЕНТ 2: ZOOM ТА АВТОКОПІЮВАННЯ ПАРОЛЯ
          ===================================================== */}
-      {role === "student" && stepIdx === 2 && (
+      {topic === "zoom" && (
         <div className="relative w-full max-w-[400px] mx-auto h-[196px] flex flex-col justify-start pt-2 space-y-2.5">
           <DemoCursor
             x={stage === 0 ? "35%" : stage <= 2 ? "84%" : "86%"}
@@ -390,7 +388,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
       {/* =====================================================
           СТУДЕНТ 3: ПЕРЕХІД ДО ВИКЛАДАЧА
          ===================================================== */}
-      {role === "student" && stepIdx === 3 && (
+      {topic === "teacher" && (
         <div className="relative w-full max-w-[400px] mx-auto h-[196px]">
           <DemoCursor
             x={stage === 0 ? "68%" : stage <= 2 ? "26%" : "82%"}
@@ -470,7 +468,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
       {/* =====================================================
           СТУДЕНТ 4: НАВІГАЦІЯ З КЛАВІАТУРИ ТА СВАЙПИ
          ===================================================== */}
-      {role === "student" && stepIdx === 4 && (
+      {topic === "week" && (
         <div className="relative w-full max-w-[400px] mx-auto h-[196px] flex flex-col justify-between py-1">
           <DemoCursor
             x={stage === 0 ? "70%" : stage <= 2 ? "30%" : "82%"}
@@ -544,7 +542,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
               { k: "← / →", v: "дні" },
               { k: "D / W", v: "вигляд" },
               { k: "T", v: "сьогодні" },
-              { k: "Ctrl+K", v: "пошук" },
+              { k: "Ctrl+K", v: "вибір" },
             ].map((item) => (
               <span
                 key={item.k}
@@ -561,7 +559,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
       {/* =====================================================
           ВИКЛАДАЧ 0: ПЕРЕХІД ДО РОЗКЛАДУ ГРУПИ
          ===================================================== */}
-      {role === "teacher" && stepIdx === 0 && (
+      {topic === "group" && (
         <div className="relative w-full max-w-[400px] mx-auto h-[196px]">
           <DemoCursor
             x={stage === 0 ? "68%" : stage <= 2 ? "22%" : "82%"}
@@ -640,7 +638,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
       {/* =====================================================
           ВИКЛАДАЧ 1: СТАТИСТИКА
          ===================================================== */}
-      {role === "teacher" && stepIdx === 1 && (
+      {topic === "stats" && (
         <div className="relative w-full max-w-[400px] mx-auto h-[196px] flex flex-col justify-center space-y-2.5">
           <DemoCursor
             x={stage === 0 ? "30%" : stage <= 2 ? "65%" : "82%"}
@@ -652,7 +650,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-2xl border border-sys-border bg-sys-card p-2.5 text-center">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-sys-text-secondary">
-                Проведено
+                За розкладом
               </p>
               <p className="text-xl font-black text-sys-accent leading-tight mt-0.5">96</p>
               <p className="text-[10px] text-sys-text-muted">акад. год · 48 пар</p>
@@ -683,7 +681,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
                   strokeLinecap="round"
                 />
               </svg>
-              <span className="absolute text-[11px] font-bold text-sys-text-primary">68г</span>
+              <span className="absolute text-[11px] font-bold text-sys-text-primary">68 год</span>
             </div>
 
             <div className="flex-1 min-w-0">
@@ -691,7 +689,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
                 Комп&apos;ютерна схемотехніка
               </div>
               <div className="text-[11px] text-sys-text-secondary mt-0.5">
-                68 акад. год · 34 пар
+                68 акад. год · 34 пари
               </div>
               <div className="flex items-center gap-1 mt-1">
                 <span className="text-[10px] text-sys-text-muted">Групи:</span>
@@ -710,7 +708,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
       {/* =====================================================
           ВИКЛАДАЧ 2: ЗАМІНИ ТА ПЕРЕНЕСЕННЯ
          ===================================================== */}
-      {role === "teacher" && stepIdx === 2 && (
+      {topic === "changes" && (
         <div className="relative w-full max-w-[400px] mx-auto h-[196px] flex flex-col justify-start pt-2 space-y-2.5">
           <DemoCursor
             x={stage === 0 ? "50%" : stage <= 2 ? "70%" : "82%"}
@@ -785,7 +783,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
       {/* =====================================================
           ВИКЛАДАЧ 3: ЕКСПОРТ PNG ТА НАВІГАЦІЯ З КЛАВІАТУРИ / СВАЙПИ
          ===================================================== */}
-      {role === "teacher" && stepIdx === 3 && (
+      {topic === "share" && (
         <div className="relative w-full max-w-[400px] mx-auto h-[196px] flex flex-col justify-between py-1">
           <DemoCursor
             x={stage === 0 ? "22%" : stage <= 2 ? "56%" : "82%"}
@@ -809,7 +807,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
                   <circle cx="9" cy="9" r="2" />
                   <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
                 </svg>
-                <span>Зберегти картинку</span>
+                <span>Зображення</span>
               </span>
             </div>
           </div>
@@ -842,13 +840,13 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M5 12l5 5l10 -10" />
                   </svg>
-                  <span>PNG готовий до відправки</span>
+                  <span>Завантажити PNG</span>
                 </div>
                 <div className="text-xs font-semibold text-sys-text-primary truncate">
                   Чітка картка дня або всього тижня
                 </div>
                 <div className="text-[11px] text-sys-text-muted">
-                  Зберігає чи передає у буфер обміну
+                  Або виберіть «Копіювати PNG»
                 </div>
               </div>
               <span className="shrink-0 rounded-xl border border-sys-border bg-sys-bg px-2.5 py-1.5 text-[11px] font-mono font-bold text-sys-text-secondary">
@@ -862,7 +860,7 @@ export const GuideDemoStage = React.memo(function GuideDemoStage({
               { k: "← / →", v: "дні" },
               { k: "D / W", v: "вигляд" },
               { k: "T", v: "сьогодні" },
-              { k: "Ctrl+K", v: "пошук" },
+              { k: "Ctrl+K", v: "вибір" },
             ].map((item) => (
               <span
                 key={item.k}
