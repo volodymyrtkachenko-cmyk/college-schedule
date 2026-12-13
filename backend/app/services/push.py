@@ -19,7 +19,7 @@ from app.config import settings
 from app.core.crypto import encrypt_token, decrypt_token
 from app.core.time import now_local
 from app.database import async_session_factory
-from app.models import Group, Teacher
+from app.models import Group, Teacher, Setting
 from app.models.push import PushDevice
 from app.schemas.push import BrowserSubscription, PushRegistration
 from app.services.bells import SHORTENED_BELL_TIMES, get_bell_times
@@ -59,7 +59,7 @@ async def register(db, data: PushRegistration):
     if device.scope != scope:
         device.history = {}
     elif (device.preferences or {}).get("subgroup") != data.preferences.subgroup:
-        device.history = {k: v for k, v in device.history.items() if k not in ("days", "slots", "classes")}
+        device.history = {k: v for k, v in device.history.items() if k not in ("days", "slots", "classes", "labels")}
     device.scope = scope
     device.preferences = data.preferences.model_dump(mode="json")
     device.subscription = encrypt_token(data.subscription.model_dump_json())
@@ -129,7 +129,21 @@ def in_quiet_hours(minute, interval):
     return start <= minute < end if start < end else minute >= start or minute < end
 
 
-def schedule_changes(previous, current, before, after):
+def display(value):
+    # Avoid exposing meeting links, contact details or notes on the lock screen.
+    return re.sub(r"\s+", " ", re.sub(
+        r"\S*(?:https?://|www\.|\.google\.com|zoom\.|@)\S*|\[🔒[^\]]*\]", "", str(value or ""),
+        flags=re.I,
+    )).strip()[:54]
+
+
+def describe(rows):
+    titles = sorted({display(row[2]) for row in rows if len(row) > 2 and row[2]})
+    rooms = sorted({display(row[4]) for row in rows if len(row) > 4 and row[4]})
+    return [" / ".join(filter(None, titles))[:65], " / ".join(filter(None, rooms))[:30]]
+
+
+def schedule_changes(previous, current, before, after, old_labels, labels):
     """Only pair unambiguous moves within the overlapping delivery window."""
     changed = [(day, number) for day in current if day in previous
                for number in sorted(previous[day].keys() | current[day].keys(), key=int)
@@ -150,12 +164,22 @@ def schedule_changes(previous, current, before, after):
         new = added[identity]
         if len(old) == len(new) == 1:
             paired.update([old[0], new[0]])
-            yield f"Перенесено {label(old[0])} → {label(new[0])}."
+            title = labels[new[0][0]][new[0][1]][0]
+            yield f"Перенесено {label(old[0])} → {label(new[0])} · {title}."
     for day, number in changed:
         if (day, number) in paired:
             continue
         action = "додано" if number not in previous[day] else "прибрано" if number not in current[day] else "змінено"
-        yield f"{label((day, number))} {action}."
+        prior, old_room = old_labels.get(day, {}).get(number, ["", ""])
+        title, room = labels[day].get(number, ["", ""])
+        detail = title or prior
+        if prior and title and prior != title:
+            detail = f"{prior} → {title}"
+        if room and old_room and room != old_room:
+            detail += f" · ауд. {old_room} → {room}"
+        elif room:
+            detail += f" · ауд. {room}"
+        yield f"{label((day, number))} {action} · {detail}."
 
 
 def evaluate(device: PushDevice, now: datetime, dates: list[str], timetable: dict):
@@ -168,13 +192,14 @@ def evaluate(device: PushDevice, now: datetime, dates: list[str], timetable: dic
         return device.history, ""
     subgroup = prefs.get("subgroup") if (device.scope or "").startswith("group:") else None
     previous = device.history.get("slots", {})
-    slots, classes = {}, {}
+    slots, classes, labels = {}, {}, {}
     sent = set(device.history.get("sent", [])) if device.history.get("date") == today else set()
     messages = []
     for day in dates:
         by_number = defaultdict(list)
         for row in timetable.get(day, []):
             by_number[str(row[0])].append(for_subgroup(row, subgroup))
+        labels[day] = {number: describe(rows) for number, rows in by_number.items()}
         slots[day] = {number: digest(json.dumps(sorted(rows, key=str))) for number, rows in by_number.items()}
         # Keep only hashes of class identities, independent of room and time.
         classes[day] = {
@@ -182,7 +207,19 @@ def evaluate(device: PushDevice, now: datetime, dates: list[str], timetable: dic
             for number, rows in by_number.items()
         }
     if prefs["changes"]:
-        messages.extend(schedule_changes(previous, slots, device.history.get("classes", {}), classes))
+        changes = list(schedule_changes(previous, slots, device.history.get("classes", {}), classes,
+                                        device.history.get("labels", {}), labels))
+        messages.extend(changes[:4])
+        if len(changes) > 4:
+            messages.append(f"Ще змін · {len(changes) - 4}.")
+    tomorrow = (now.date() + timedelta(days=1)).isoformat()
+    if prefs.get("evening") and minute >= 1200 and "evening" not in sent and labels.get(tomorrow):
+        sent.add("evening")
+        lines = []
+        for number, (title, room) in sorted(labels[tomorrow].items(), key=lambda item: int(item[0])):
+            start = next((r[1][:5] for r in timetable[tomorrow] if str(r[0]) == number), "")
+            lines.append(f"{start} {title}" + (f" · {room}" if room else ""))
+        messages.insert(0, "Завтра\n" + "\n".join(lines) + "\n")
     lead = prefs["minutes"]
     for number, time, *_ in timetable.get(today, []):
         match = re.match(r"^(\d{1,2}):(\d{2})", time)
@@ -197,8 +234,9 @@ def evaluate(device: PushDevice, now: datetime, dates: list[str], timetable: dic
     if today in prefs["deadlines"] and 540 <= minute < 1080 and "due" not in sent:
         sent.add("due")
         messages.append("На сьогодні є завдання. Перевірте свій план.")
-    history = {"classes": classes, "slots": slots, "date": today, "sent": sorted(sent)}
-    return history, " ".join(messages)
+    history = {"labels": labels, "classes": classes, "slots": slots, "date": today, "sent": sorted(sent)}
+    body = " ".join(messages).strip()
+    return history, body if len(body) <= 740 else body[:737] + "…"
 
 
 class ProviderSession(requests.Session):
@@ -228,9 +266,10 @@ async def tick():
     now = now_local()
     async with async_session_factory() as db:
         devices = (await db.scalars(select(PushDevice))).all()
-        if not devices:
-            return
-        dates, schedule = await read_schedule(db, now.date())
+        if devices:
+            dates, schedule = await read_schedule(db, now.date())
+        else:
+            dates, schedule = [], {}
 
     # Share the iterator between a small number of coroutines so a slow
     # provider cannot block every subscriber or exhaust the connection pool.
@@ -246,6 +285,14 @@ async def tick():
                 logger.warning("Push delivery failed (%s)", type(exc).__name__)
 
     await asyncio.gather(*(process_devices() for _ in range(min(3, len(devices)))))
+    async with async_session_factory.begin() as db:
+        # Keep operational telemetry separate from schedule cache revisions.
+        beat = await db.get(Setting, "push_last_tick")
+        if beat:
+            if beat.value[:16] != now.isoformat()[:16]:
+                beat.value = now.isoformat()
+        else:
+            db.add(Setting(key="push_last_tick", value=now.isoformat()))
 
 
 async def update_device(token_hash: str, dates: list[str], schedule: dict):

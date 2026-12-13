@@ -5,13 +5,13 @@ import { formatKyivDateIso, getSyncedNow } from "../../lib/date";
 import { completeWeek } from "../../lib/schedule/publicWeek";
 import type { ScheduleResponse } from "../../lib/api";
 import { readAlerts, SETTINGS } from "../../lib/schedule/deviceAlerts";
-import { localMessages, localSlots } from "../../lib/schedule/localAlerts";
+import type { ReviewedWeek } from "../../lib/schedule/weekChanges";
 
 export function useLocalAlerts(
   kind: "group" | "teacher", target: number, week: ScheduleResponse[] | null, days: string[]
 ) {
   const [settings, setSettings] = useState(readAlerts);
-  const baseline = useRef<{ key: string; slots: ReturnType<typeof localSlots> | null }>();
+  const baseline = useRef<{ key: string; slots: ReviewedWeek | null }>();
   const last = useRef({ key: "", sent: new Set<string>() });
   useEffect(() => {
     const refresh = (e: Event) => {
@@ -29,12 +29,15 @@ export function useLocalAlerts(
     if (!settings?.local || settings.target !== target || settings.kind !== kind || week?.length !== 5 ||
         !completeWeek(week, week[0].date) || typeof Notification === "undefined" || Notification.permission !== "granted") return;
     const key = [kind, target, week[0].date, settings.subgroup].join(":");
-    if (baseline.current?.key !== key) baseline.current = { key, slots: localSlots(week, settings) };
+
     let active = true;
     const tick = async () => {
       try {
-        const registration = await navigator.serviceWorker.getRegistration();
+        const [{ localMessages, localSlots }, registration] = await Promise.all([
+          import("../../lib/schedule/localAlerts"), navigator.serviceWorker.getRegistration(),
+        ]);
         if (!active || !registration?.active) return;
+        if (baseline.current?.key !== key) baseline.current = { key, slots: localSlots(week, settings) };
         const notify = async () => {
           if (!active) return;
           const now = getSyncedNow();

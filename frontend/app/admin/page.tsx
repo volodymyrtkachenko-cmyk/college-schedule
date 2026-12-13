@@ -41,6 +41,7 @@ import { useToast } from "../../components/ToastProvider";
 import { PageHeader } from "../../components/admin/PageHeader";
 import { PublicationChangesModal } from "../../components/admin/PublicationChangesModal";
 import { invalidateScheduleCache } from "../../lib/hooks";
+const SystemPanel = dynamic(() => import("../../components/admin/SystemPanel"), { ssr: false });
 const TeacherPinAdminCard = dynamic(
   () => import("../../components/admin/TeacherPinAdminCard").then((m) => m.TeacherPinAdminCard),
   { ssr: false },
@@ -488,6 +489,8 @@ function AdminContent() {
         >
         {currentTab === "schedule" ? (
           <AdminScheduleEditor />
+        ) : (currentTab === "history" || currentTab === "system") && user?.role === "admin" ? (
+          <SystemPanel history={currentTab === "history"} />
         ) : currentTab === "permanent-schedule" ? (
           <PermanentScheduleEditor />
         ) : currentTab === "curriculum" ? (

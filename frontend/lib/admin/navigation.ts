@@ -3,6 +3,7 @@ const sections = [
     title: "Розклад",
     links: [
       { id: "schedule", title: "Сітка розкладу", keywords: "редактор заміни накладки" },
+      { id: "history", title: "Історія редагувань", keywords: "відновити зміни журнал" },
       { id: "versions", title: "Версії та семестри", keywords: "семестр" },
       { id: "learning-mode", title: "Режим навчання", keywords: "онлайн очно дистанційно" },
       { id: "periods", title: "Графік процесу", keywords: "практики канікули сесії" },
@@ -14,6 +15,7 @@ const sections = [
       { id: "curriculum", title: "Навантаження", keywords: "години програма" },
       { id: "constraints", title: "Обмеження викладачів", keywords: "побажання" },
       { id: "generator", title: "Генерація розкладу", keywords: "генератор" },
+      { id: "system", title: "Стан системи", keywords: "сповіщення сервер синхронізація" },
       { id: "import", title: "Імпорт з КРЕ", keywords: "чернетки перевірка" },
     ],
   },

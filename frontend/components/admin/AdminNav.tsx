@@ -15,6 +15,7 @@ export const referenceLabels: Record<ReferenceResource, string> = {
 };
 
 export const pageTitles: Record<string, string> = {
+  history: "Історія редагувань", system: "Стан системи",
   schedule: "Розклад",
   "permanent-schedule": "Постійний розклад",
   import: "Імпорт з КРЕ",
@@ -187,6 +188,7 @@ function UsersIcon({ className = "w-4 h-4" }: { className?: string }) {
 }
 
 const navigationIcons: Record<AdminDestination, typeof ScheduleIcon> = {
+  history: VersionsIcon, system: ConstraintsIcon,
   schedule: ScheduleIcon, versions: VersionsIcon, "learning-mode": CalendarRangeIcon,
   periods: CalendarRangeIcon, curriculum: CurriculumIcon, constraints: ConstraintsIcon,
   generator: PlayGeneratorIcon, import: ImportIcon, groups: GroupsIcon, teachers: TeachersIcon,

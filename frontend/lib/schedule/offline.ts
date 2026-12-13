@@ -63,3 +63,24 @@ export async function savePublicWeek(owner: Favorite, start: string, signal: Abo
     signal.removeEventListener("abort", cancel);
   }
 }
+
+
+export async function refreshOffline(signal: AbortSignal) {
+  const run = async () => {
+    const setting = readStoredItem("schedule:offline-auto:v1");
+    if (setting !== "all" && setting !== "main") return;
+    const starts = offlineWeeks();
+    for (const owner of offlineTargets(setting === "all")) {
+      for (const monday of starts) {
+        if (signal.aborted || !navigator.onLine || document.hidden ||
+            setting !== readStoredItem("schedule:offline-auto:v1")) return;
+        const age = Date.now() - (savedTime(owner, monday) ?? 0);
+        if (age >= 0 && age < 3600000) continue;
+        try { await savePublicWeek(owner, monday, signal); }
+        catch { return; } // Keep the previous good copy on a partial response or a storage error.
+      }
+    }
+  };
+  if (navigator.locks) await navigator.locks.request("schedule:refresh-offline", { ifAvailable: true }, lock => lock && run());
+  else await run();
+}

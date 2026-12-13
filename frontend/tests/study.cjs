@@ -79,5 +79,7 @@ test("admin quick search keeps each role within its navigation", () => {
   same(links("editor", "імпорт"), []);
   same(links("admin", "СЕСІ"), ["periods"]);
   same(links("admin", "авто викладач"), ["constraints"]);
-  assert.equal(new Set(links("admin")).size, 13);
+  same(links("admin", "відновити"), ["history"]);
+  same(links("admin", "сервер"), ["system"]);
+  assert.equal(new Set(links("admin")).size, 15);
 });

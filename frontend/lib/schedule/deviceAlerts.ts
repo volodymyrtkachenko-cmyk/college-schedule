@@ -6,6 +6,7 @@ export interface AlertSettings {
   owner: string;
   minutes: number;
   changes: boolean;
+  evening?: boolean;
   due: boolean;
   subgroup?: 1 | 2 | null;
   quiet?: [number, number] | null;
@@ -35,11 +36,15 @@ export function canNotify() {
 
 export async function checkPush() {
   if (!canNotify()) return null;
-  const [registration, config] = await Promise.all([
+  const [current, config] = await Promise.all([
     navigator.serviceWorker.getRegistration(),
     request<{ publicKey?: string }>("/api/push/key", { cache: "no-store" }),
   ]);
-  if (!registration?.active || !config.publicKey) return null;
+  if (!config.publicKey) return null;
+  const registration = current?.active ? current : await Promise.race([
+    navigator.serviceWorker.ready, new Promise<null>(resolve => setTimeout(() => resolve(null), 12000)),
+  ]);
+  if (!registration?.active) return null;
   const encoded = config.publicKey.replace(/-/g, "+").replace(/_/g, "/");
   const key = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
   return { registration, key };
@@ -59,7 +64,7 @@ async function register(subscription: PushSubscription, settings: AlertSettings,
   const deadlines = due ? days : [];
   await request("/api/push/subscribe", {
     method: "POST",
-    body: JSON.stringify({ subscription, token: token(), kind, target, preferences: { changes, minutes, deadlines, subgroup: settings.subgroup, quiet: settings.quiet } }),
+    body: JSON.stringify({ subscription, token: token(), kind, target, preferences: { changes, minutes, deadlines, evening: !!settings.evening, subgroup: settings.subgroup, quiet: settings.quiet } }),
   });
   localStorage.setItem(SETTINGS, JSON.stringify(settings));
   localStorage.setItem(DATES, JSON.stringify(deadlines));
@@ -102,6 +107,15 @@ export async function enableLocalAlerts(settings: AlertSettings) {
     localStorage.setItem(SETTINGS, JSON.stringify({ ...settings, local: true }));
     window.dispatchEvent(new Event(SETTINGS));
   });
+}
+
+export async function testAlert() {
+  const saved = readAlerts();
+  const device = localStorage.getItem(TOKEN);
+  if (!saved || saved.local || !device || Notification.permission !== "granted") {
+    throw new Error("Спочатку дозвольте та збережіть фонові сповіщення.");
+  }
+  await request("/api/push/test", { method: "POST", body: JSON.stringify({ token: device }) });
 }
 
 export function disableAlerts() {

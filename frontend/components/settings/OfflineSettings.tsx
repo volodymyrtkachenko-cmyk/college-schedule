@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { autoKey } from "../schedule/useOfflineRefresh";
+import { readStoredItem } from "../../lib/browserStorage";
 import { offlineTargets, offlineWeeks, savedTime, savePublicWeek } from "../../lib/schedule/offline";
 
 const stamp = new Intl.DateTimeFormat("uk-UA", {
@@ -9,6 +11,15 @@ const stamp = new Intl.DateTimeFormat("uk-UA", {
 
 export function OfflineSettings() {
   const [include, setInclude] = useState(true);
+  const [auto, setAuto] = useState(false);
+  function configure(enabled: boolean, favorites: boolean) {
+    try {
+      if (enabled) localStorage.setItem(autoKey, favorites ? "all" : "main");
+      else localStorage.removeItem(autoKey);
+      setAuto(enabled);
+      window.dispatchEvent(new Event(autoKey));
+    } catch { setProgress("Налаштування не збережено. Перевірте доступ до сховища браузера."); }
+  }
   const [progress, setProgress] = useState("");
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState("");
@@ -20,6 +31,9 @@ export function OfflineSettings() {
   const total = owners.length * starts.length;
   useEffect(() => {
     setMounted(true);
+    const previous = readStoredItem(autoKey);
+    setAuto(Boolean(previous));
+    setInclude(previous !== "main");
     return () => request.current?.abort();
   }, []);
 
@@ -76,9 +90,15 @@ export function OfflineSettings() {
       </p>
       <label className="flex min-h-10 items-center gap-3">
         <input type="checkbox" className="size-5" checked={include} disabled={busy}
-          onChange={e => { setInclude(e.target.checked); setProgress(""); }} />
+          onChange={e => { setInclude(e.target.checked); setProgress(""); if (auto) configure(true, e.target.checked); }} />
         Також зберегти обране
       </label>
+      <label className="flex min-h-10 items-center gap-3">
+        <input type="checkbox" className="size-5 shrink-0" checked={auto} disabled={busy || !total}
+          onChange={e => configure(e.target.checked, include)} />
+        Оновлювати автоматично
+      </label>
+      <p className="text-xs leading-relaxed text-sys-text-secondary">Під час відкриття розкладу та щогодини у видимій вкладці. За повільного з’єднання або економії трафіку автооновлення призупиняється.</p>
       {mounted && <p className="text-xs text-sys-text-secondary">
         {total ? "Збережено тижнів · " + times.length + " із " + total : "Спочатку виберіть основний розклад."}
         {!!times.length && " · Останнє оновлення " + stamp.format(Math.max(...times))}

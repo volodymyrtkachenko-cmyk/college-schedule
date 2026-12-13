@@ -4,15 +4,17 @@ import { useEffect, useState } from "react";
 import { calendarDateIsoToUtcDate, formatKyivDateIso, UKR_DAY_MONTH_LONG_FMT } from "../../lib/date";
 import { formatPlural } from "../../lib/format";
 import { openTaskDetailModal } from "../../lib/schedule";
-import { checkPush, disableAlerts, enableAlerts, readAlerts, canNotifyLocally, enableLocalAlerts, type AlertSettings } from "../../lib/schedule/deviceAlerts";
+import { testAlert, checkPush, disableAlerts, enableAlerts, readAlerts, canNotifyLocally, enableLocalAlerts, type AlertSettings } from "../../lib/schedule/deviceAlerts";
 import type { pendingDeadlines, PlanItem } from "../../lib/schedule/study";
 import { AppDialog } from "../ui/AppDialog";
 import { CloseIcon, CheckIcon } from "../ui/Icons";
 import type { HubContext } from "./StudyHub";
-import { WeekExplorer } from "./WeekExplorer";
+import { PersonalNotes } from "./PersonalNotes";
+import dynamic from "next/dynamic";
+const WeekExplorer = dynamic(() => import("./WeekExplorer").then(m => m.WeekExplorer), { ssr: false, loading: () => <p role="status">Завантаження…</p> });
 
 const titles = {
-  plan: "Мій план", rooms: "Вільні аудиторії", compare: "Порівняння розкладів", alerts: "Сповіщення",
+  notes: "Особисті нотатки", plan: "Мій план", rooms: "Вільні аудиторії", compare: "Порівняння розкладів", alerts: "Сповіщення",
 };
 
 interface Props extends HubContext {
@@ -135,6 +137,7 @@ function Alerts({ owner, kind, target, days, ready }: Props) {
   const [from, setFrom] = useState(saved?.quiet?.[0] ?? 22 * 60);
   const [until, setUntil] = useState(saved?.quiet?.[1] ?? 7 * 60);
   const [minutes, setMinutes] = useState(saved?.minutes ?? 10);
+  const [evening, setEvening] = useState(saved?.evening ?? false);
   const [changes, setChanges] = useState(saved?.changes ?? true);
   const [due, setDue] = useState(saved?.due ?? false);
   const [busy, setBusy] = useState(false);
@@ -160,7 +163,7 @@ function Alerts({ owner, kind, target, days, ready }: Props) {
         setStatus("Сповіщення вимкнено");
       } else if (service || local) {
         const settings: AlertSettings = {
-          kind, target, owner, minutes, changes, due, local: !service,
+          kind, target, owner, minutes, changes, evening: !!service && evening, due, local: !service,
           subgroup: kind === "group" ? subgroup ?? null : null, quiet: quiet ? [from, until] : null,
         };
         if (service) await enableAlerts(service, settings, days);
@@ -206,6 +209,12 @@ function Alerts({ owner, kind, target, days, ready }: Props) {
       )}
       <label className="flex gap-3 items-center"><input className="size-5" type="checkbox" checked={changes} onChange={e => setChanges(e.target.checked)} />{local ? "Зміни відкритого тижня" : "Зміни на найближчі 7 днів"}</label>
       <label className="flex gap-3 items-center"><input className="size-5" type="checkbox" checked={due} onChange={e => setDue(e.target.checked)} />Завдання на день о 09:00 за Києвом</label>
+      {service && <label className="flex gap-3 items-center">
+        <input className="size-5 shrink-0" type="checkbox" checked={evening} onChange={e => setEvening(e.target.checked)} />
+        Розклад на завтра о 20:00 за Києвом, якщо є пари
+      </label>}
+      {service && evening && quiet && (from < until ? from <= 1200 && until > 1200 : from <= 1200 || until > 1200) &&
+        <p className="text-xs text-sys-text-secondary">О 20:00 діють тихі години. Зведення надійде після них, якщо вони завершаться до півночі.</p>}
       {due && !local && <p className="text-xs text-sys-text-secondary">Під час відкриття цього розкладу на сервер передаються лише дати незавершених завдань з плану та Classroom. Зараз {formatPlural(days.length, "дата", "дати", "дат")}.</p>}
       {local && (
         <p className="rounded-xl bg-sys-bg p-3">Фонові сповіщення зараз недоступні. Нагадування працюватимуть, поки цей розклад відкритий у браузері. Для закритої вкладки скористайтеся календарем.</p>
@@ -214,9 +223,19 @@ function Alerts({ owner, kind, target, days, ready }: Props) {
         <p className="rounded-xl bg-sys-bg p-3">Push зараз недоступні. Потрібні налаштований сервер і браузер із підтримкою Web Push. На iPhone відкрийте застосунок із початкового екрана. Нагадування також є в меню «Поділитися» через календар.</p>
       )}
       {service === undefined && <p>Перевіряємо підтримку сповіщень…</p>}
-      {(service || local) && <button type="button" className={primary} disabled={busy || invalidQuiet || (!changes && !minutes && !due) || (due && !ready)} onClick={() => apply(false)}>
-        {saved ? "Зберегти для " + owner : local ? "Увімкнути у вкладці" : "Увімкнути сповіщення"}
+      {(service || local) && <button type="button" className={primary} disabled={busy || invalidQuiet || (!changes && !minutes && !due && !(service && evening)) || (due && !ready)} onClick={() => apply(false)}>
+        {saved?.local && service ? "Увімкнути фонові сповіщення" : saved ? "Зберегти для " + owner : local ? "Увімкнути у вкладці" : "Увімкнути сповіщення"}
       </button>}
+      {service && saved && !saved.local && <button type="button" className={link} disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setStatus("");
+          try {
+            await testAlert();
+            setStatus("Сервіс доставки прийняв тест. Перевірте сповіщення на цьому пристрої.");
+          } catch { setStatus("Не вдалося надіслати тест. Перевірте дозволи й активну підписку."); }
+          finally { setBusy(false); }
+        }}>Надіслати тест собі</button>}
       {saved && <button type="button" className={link} disabled={busy} onClick={() => apply(true)}>Вимкнути</button>}
       <p role="status">{status}</p>
     </div>
@@ -232,7 +251,7 @@ export default function StudyDialog(props: Props) {
           <button type="button" onClick={props.onClose} aria-label="Закрити" className="grid size-11 place-items-center hover:bg-sys-bg rounded-xl"><CloseIcon className="size-5" /></button>
         </div>
         <section className="overflow-y-auto overscroll-contain p-4 sm:p-6">
-          {props.panel === "plan" ? <Plan {...props} /> : props.panel === "alerts" ? <Alerts {...props} /> :
+          {props.panel === "notes" ? <PersonalNotes {...props} /> : props.panel === "plan" ? <Plan {...props} /> : props.panel === "alerts" ? <Alerts {...props} /> :
             <WeekExplorer {...props} rooms={props.panel === "rooms"} />}
         </section>
       </div>

@@ -41,7 +41,8 @@ export function localMessages(
   if (previous && settings.changes) {
     for (const change of compareWeeks(previous, slots)) {
       messages.push(change.kind === "Перенесено" ? "Перенесено " + change.details[0] :
-        position(change.row) + " · " + change.kind.toLowerCase());
+        position(change.row) + " · " + change.kind.toLowerCase() + " · " + change.row.subject +
+        (change.kind === "Змінено" ? " · " + change.details.join(", ") : ""));
     }
   }
   const lessons = week.find(day => day.date === today)?.lessons ?? [];

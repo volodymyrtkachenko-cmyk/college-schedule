@@ -140,7 +140,12 @@ export function storeScheduleWeek(
     { date, week_type: "both", lessons: [] };
   const rawJson = JSON.stringify(week);
   const entry = { time, week, today, rawJson };
+  memoryCache.delete(keys.memKey);
   memoryCache.set(keys.memKey, entry);
+  if (memoryCache.size > 12) {
+    const oldest = memoryCache.keys().next().value;
+    if (oldest) memoryCache.delete(oldest);
+  }
   try {
     // The grades view still reads this summary. The pager only reads week-specific data.
     if (source === "active") window.localStorage.setItem(keys.todayKey, JSON.stringify(today));

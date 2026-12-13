@@ -223,3 +223,35 @@ async def test_publication_author_is_visible_to_admin_only(client_and_sessions):
     response = await client.get(path)
     assert response.status_code == 200
     assert response.json()[0]["actor_name"] is None
+
+
+@pytest.mark.anyio
+async def test_edit_log_guard_and_restore(client_and_sessions):
+    from app.models import Group, Subject, ScheduleOverride
+    client, sessions = client_and_sessions
+    async with sessions.begin() as db:
+        db.add_all([Group(id=1, name="T", year_of_admission=2026), Subject(id=1, name="Мова")])
+    payload = {"group_id": 1, "date": "2026-12-07", "lesson_number": 1, "subject_id": 1}
+    for room in ("101", "202"):
+        reply = await client.post("/api/schedule/dated/replace", json={**payload, "room": room})
+        assert reply.status_code == 200
+    assert (await client.get("/api/health/system")).status_code == 200
+    url = "/api/health/edits"
+    current, previous = (await client.get(url)).json()
+    assert "101" in current["changes"][0]["before"] and "202" in current["changes"][0]["after"]
+    assert current["reversible"] and not previous["reversible"]
+    async def undo(row):
+        return await client.post(f"{url}/{row['operation']}/restore")
+    assert (await undo(previous)).status_code == 409
+    assert (await undo(current)).status_code == 200
+    assert (await undo(current)).status_code == 409
+    async with sessions() as db:
+        assert (await db.scalar(select(ScheduleOverride))).room == "101"
+
+
+def test_import_conflicts_do_not_count_exact_duplicates():
+    from app.services.importer.validation import conflicting_cells
+    row = {"group_id": 1, "date": "2026-12-07", "lesson_number": 1, "subject_id": 2}
+    assert not conflicting_cells([row, row], [])
+    assert conflicting_cells([row, {**row, "subject_id": 3}], [])
+    assert conflicting_cells([row], [row])

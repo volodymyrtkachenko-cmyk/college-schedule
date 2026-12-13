@@ -89,6 +89,10 @@ async def test_push_registration_delivery_and_revocation(monkeypatch):
         await push.tick()
         await push.tick()
         assert len(requests) == 1
+        assert (await client.post("/api/push/test", json={"token": "b" * 64})).status_code == 404
+        assert len(requests) == 1
+        assert (await client.post("/api/push/test", json={"token": data["token"]})).status_code == 200
+        assert len(requests) == 2
         assert requests[0]["allow_redirects"] is False
         assert requests[0]["headers"]["content-encoding"] == "aes128gcm"
         async with sessions() as db:
@@ -167,3 +171,21 @@ def test_alert_preferences_validate_minutes():
             Preferences(**prefs, **invalid)
     assert push.in_quiet_hours(60, (60, 120))
     assert not push.in_quiet_hours(120, (60, 120))
+
+
+def test_evening_summary_and_room_changes_are_private_and_once_per_day():
+    tomorrow = "2026-12-14"
+    now = datetime(2026, 12, 13, 20, 0, tzinfo=KYIV_TZ)
+    device = PushDevice(history={}, scope="group:5", preferences={
+        "evening": True, "minutes": 10, "changes": True, "deadlines": [],
+    })
+    def run(room, hour=20):
+        rows = {tomorrow: [(1, "09:00-10:20", "Мова", "А", room + " https://meet.google.com/private", 5)]}
+        device.history, body = push.evaluate(device, now.replace(hour=hour), [tomorrow], rows)
+        return body
+    assert not run("202", 19)
+    assert "09:00 Мова · 202" in run("202")
+    assert "private" not in str(device.history)
+    assert not run("202")
+    assert "202 → 303" in run("303")
+    assert not run("303", 21)

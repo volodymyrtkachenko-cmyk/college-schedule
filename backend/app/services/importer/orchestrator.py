@@ -53,6 +53,7 @@ from app.services.importer.validation import (
     annotate_substitutions_and_swaps,
     get_import_settings,
     matches_published_schedule,
+    conflicting_cells,
     validate_and_sanitize_import_items,
 )
 from app.services.settings import settings_service
@@ -707,11 +708,22 @@ async def _do_import(db: AsyncSession, weeks: int, error_id: str, actor_id: int 
             .options(joinedload(Schedule.subject), joinedload(Schedule.teacher), joinedload(Schedule.second_teacher), joinedload(Schedule.group))
         )).all()
 
+        # The source may return a full calendar range. Weekend rows are expected exclusions.
+        def in_scope(item):
+            try:
+                return date.fromisoformat(item.get("date")).weekday() < 5
+            except (AttributeError, ValueError, TypeError):
+                return True
+
+        raw_count = sum(in_scope(row) for rows in (aggregated_substitutions, aggregated_cancelled, aggregated_base_slots)
+                        for row in rows)
         aggregated_substitutions, aggregated_cancelled, aggregated_base_slots = validate_and_sanitize_import_items(
             aggregated_substitutions,
             aggregated_cancelled,
             aggregated_base_slots,
         )
+        rejected = raw_count - len(aggregated_substitutions) - len(aggregated_cancelled) - len(aggregated_base_slots)
+        conflicts = conflicting_cells(aggregated_substitutions, aggregated_cancelled)
         aggregated_substitutions, aggregated_cancelled = _deduplicate_import_changes(
             aggregated_substitutions,
             aggregated_cancelled,
@@ -778,8 +790,15 @@ async def _do_import(db: AsyncSession, weeks: int, error_id: str, actor_id: int 
         total_explicit_changes = sum(explicit_changes_per_group.values())
 
         import_settings = await get_import_settings(db)
-        is_anomaly = False
         anomaly_reasons = []
+        if rejected:
+            anomaly_reasons.append(f"Відхилено некоректних записів · {rejected}. Перевірте джерело перед публікацією.")
+        for day, gid, number in conflicts[:10]:
+            name = groups_map[gid].name if gid in groups_map else str(gid)
+            anomaly_reasons.append(f"Група {name} · {day} · пара №{number} має суперечливі дані в джерелі")
+        if len(conflicts) > 10:
+            anomaly_reasons.append(f"Ще суперечностей · {len(conflicts) - 10}")
+        is_anomaly = bool(anomaly_reasons)
 
         group_thresh = float(import_settings.get("anomaly_group_threshold", 0.30))
         total_thresh = float(import_settings.get("anomaly_total_threshold", 0.20))

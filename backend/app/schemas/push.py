@@ -37,6 +37,7 @@ class PushToken(BaseModel):
 
 
 class Preferences(BaseModel):
+    evening: bool = False
     changes: bool
     minutes: Literal[0, 5, 10, 15, 30]
     deadlines: list[date] = Field(max_length=60)

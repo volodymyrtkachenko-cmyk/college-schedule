@@ -504,3 +504,16 @@ async def matches_published_schedule(db: AsyncSession, payload: dict, weeks: int
     return import_changes_hash({"changes": incoming_changes}) == import_changes_hash(
         {"changes": published_changes}
     )
+
+
+def conflicting_cells(substitutions, cancellations):
+    """Identify contradictory source rows before deduplication hides them."""
+    states = {}
+    for row in substitutions:
+        key = (row["date"], row["group_id"], row["lesson_number"])
+        states.setdefault(key, set()).add((row["subject_id"], row.get("teacher_id"),
+                                           row.get("second_teacher_id"), row.get("room") or ""))
+    for row in cancellations:
+        key = (row["date"], row["group_id"], row["lesson_number"])
+        states.setdefault(key, set()).add(None)
+    return sorted(key for key, variants in states.items() if len(variants) > 1)

@@ -14,6 +14,7 @@ import { OPEN_TASK_DETAIL_EVENT, resolveFullTaskDetail } from "../lib/schedule";
 import { useMobileNav } from "../lib/useMobileNav";
 import { useTeacherAccess } from "../lib/useTeacherAccess";
 import { useTheme } from "../lib/useTheme";
+import { useOfflineRefresh } from "./schedule/useOfflineRefresh";
 import { useUserSettings } from "../lib/useUserSettings";
 import { useDesktopMotionEnabled, useViewportTier } from "../lib/useViewportTier";
 import { OfflineIndicator } from "./OfflineIndicator";
@@ -90,6 +91,7 @@ export function SchedulePageClient({
   const { resolvedTheme, toggleTheme } = useTheme();
   const { isMounted, isDesktop } = useViewportTier();
   const desktopMotion = useDesktopMotionEnabled();
+  useOfflineRefresh();
   const { settings, updateSetting } = useUserSettings();
   const reducedMotion = useReducedMotion();
   const shouldReduceMotion = isMounted && Boolean(reducedMotion);

@@ -88,3 +88,7 @@ jobs:
           else
             echo "Heroku credentials not configured; skipping deployment."
           fi
+
+      - name: Verify public site, calendar, schedule and push availability
+        timeout-minutes: 5
+        run: python3 .github/workflows/check-deployment.py

@@ -587,3 +587,17 @@ class ClassroomTaskBrief(Base):
     )
 
     group: Mapped["Group"] = relationship("Group")
+
+
+class DatedEdit(Base):
+    __tablename__ = "dated_edits"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    operation: Mapped[str] = mapped_column(String(32), index=True)
+    action: Mapped[str] = mapped_column(String(64))
+    actor: Mapped[str] = mapped_column(String(255))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    group_id: Mapped[int] = mapped_column(Integer)
+    date: Mapped[date] = mapped_column(Date)
+    number: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[dict] = mapped_column(sa.JSON)
+    reversible: Mapped[bool] = mapped_column(Boolean)

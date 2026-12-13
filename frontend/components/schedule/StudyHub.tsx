@@ -32,6 +32,7 @@ function subscribe(listener: () => void) {
 
 const tools = [
   { id: "plan", text: "Мій план", icon: ClipboardListIcon },
+  { id: "notes", text: "Особисті нотатки", icon: ClipboardListIcon },
   { id: "rooms", text: "Аудиторії", icon: BuildingIcon },
   { id: "compare", text: "Порівняти", icon: UsersIcon },
   { id: "alerts", text: "Сповіщення", icon: BellIcon },

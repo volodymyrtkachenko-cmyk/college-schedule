@@ -9,6 +9,7 @@ from app.database import get_db
 from app.models import ScheduleOverride, User, Group, Subject, Teacher, LessonOccurrenceNote, ImportedScheduleChange
 from app.core.security import get_current_user
 
+from app.services.edit_history import DatedAudit
 from app.services.versions import lock_versions
 from app.services.lesson_notes import active_note, archive_note, authorize_group
 from app.services.projection import build_projection
@@ -84,6 +85,7 @@ async def cancel_dated_lesson(
     actor: User = Depends(require_editor),
 ):
     await lock_versions(db)
+    audit = DatedAudit(db, actor, "Скасування")
     await authorize_group(db, actor, payload.group_id)
 
     note = await active_note(db, payload.group_id, payload.date, payload.lesson_number)
@@ -129,7 +131,7 @@ async def cancel_dated_lesson(
                     await db.delete(src)
 
         await db.delete(existing)
-        await db.commit()
+        await audit.commit()
         from app.services.projection import invalidate_projection_cache
         from app.services import cache_rev
         invalidate_projection_cache(payload.group_id)
@@ -147,7 +149,7 @@ async def cancel_dated_lesson(
                 cancelled=True,
             )
         )
-    await db.commit()
+    await audit.commit()
     from app.services.projection import invalidate_projection_cache
     from app.services import cache_rev
     invalidate_projection_cache(payload.group_id)
@@ -162,6 +164,7 @@ async def restore_dated_lesson(
     actor: User = Depends(require_editor),
 ):
     await lock_versions(db)
+    audit = DatedAudit(db, actor, "Повернення пари")
     await authorize_group(db, actor, payload.group_id)
 
     existing = await db.scalar(
@@ -188,7 +191,7 @@ async def restore_dated_lesson(
             existing.cancelled = False
             existing.moved_to_date = None
             existing.moved_to_lesson = None
-        await db.commit()
+        await audit.commit()
     from app.services.projection import invalidate_projection_cache
     from app.services import cache_rev
     invalidate_projection_cache(payload.group_id)
@@ -203,6 +206,7 @@ async def replace_dated_lesson(
     actor: User = Depends(require_editor),
 ):
     await lock_versions(db)
+    audit = DatedAudit(db, actor, "Заміна")
     await authorize_group(db, actor, payload.group_id)
 
     projection = await build_projection(db, payload.date, group_id=payload.group_id)
@@ -251,7 +255,7 @@ async def replace_dated_lesson(
     for imp in imported_changes:
         imp.manually_edited = True
 
-    await db.commit()
+    await audit.commit()
     from app.services.projection import invalidate_projection_cache
     from app.services import cache_rev
     invalidate_projection_cache(payload.group_id)
@@ -266,6 +270,7 @@ async def remove_dated_replacement(
     actor: User = Depends(require_editor),
 ):
     await lock_versions(db)
+    audit = DatedAudit(db, actor, "Зняття заміни")
     await authorize_group(db, actor, payload.group_id)
 
     ovr = await db.scalar(
@@ -317,7 +322,7 @@ async def remove_dated_replacement(
     for imp in imported_list:
         imp.is_published = False
 
-    await db.commit()
+    await audit.commit()
     from app.services.projection import invalidate_projection_cache
     from app.services import cache_rev
     invalidate_projection_cache(payload.group_id)
@@ -335,6 +340,7 @@ async def move_dated_lesson(
     actor: User = Depends(require_editor)
 ):
     await lock_versions(db)
+    audit = DatedAudit(db, actor, "Перенесення")
     await authorize_group(db, actor, payload.source_group_id)
     if payload.source_group_id != payload.target_group_id:
         await authorize_group(db, actor, payload.target_group_id)
@@ -424,7 +430,7 @@ async def move_dated_lesson(
         await snapshot_revision(db, note, "moved", actor.id)
         
     try:
-        await db.commit()
+        await audit.commit()
     except Exception:
         await db.rollback()
         raise HTTPException(409, "Помилка перенесення: конфлікт збереження")
@@ -444,6 +450,7 @@ async def copy_dated_lesson(
     actor: User = Depends(require_editor)
 ):
     await lock_versions(db)
+    audit = DatedAudit(db, actor, "Копіювання")
     await authorize_group(db, actor, payload.source_group_id)
     if payload.source_group_id != payload.target_group_id:
         await authorize_group(db, actor, payload.target_group_id)
@@ -511,7 +518,7 @@ async def copy_dated_lesson(
         await snapshot_revision(db, copied_note, "copied", actor.id)
 
     try:
-        await db.commit()
+        await audit.commit()
     except Exception:
         await db.rollback()
         raise HTTPException(409, "Помилка копіювання: конфлікт збереження")
@@ -529,6 +536,7 @@ async def swap_dated_lessons(
     actor: User = Depends(require_editor)
 ):
     await lock_versions(db)
+    audit = DatedAudit(db, actor, "Обмін")
     await authorize_group(db, actor, payload.first_group_id)
     if payload.first_group_id != payload.second_group_id:
         await authorize_group(db, actor, payload.second_group_id)
@@ -636,7 +644,7 @@ async def swap_dated_lessons(
         await snapshot_revision(db, note2, "swapped", actor.id)
 
     try:
-        await db.commit()
+        await audit.commit()
     except Exception:
         await db.rollback()
         raise HTTPException(409, "Помилка обміну: конфлікт збереження")
@@ -656,6 +664,7 @@ async def batch_dated_lessons(
     actor: User = Depends(require_editor)
 ):
     await lock_versions(db)
+    audit = DatedAudit(db, actor, "Пакетне редагування")
     succeeded = 0
     verified_groups: set[int] = set()
     affected_groups: set[int] = set()
@@ -784,7 +793,7 @@ async def batch_dated_lessons(
         succeeded += 1
 
     try:
-        await db.commit()
+        await audit.commit()
     except Exception:
         await db.rollback()
         raise HTTPException(409, "Помилка пакетної операції: конфлікт збереження")
