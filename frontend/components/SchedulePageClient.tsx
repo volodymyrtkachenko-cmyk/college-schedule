@@ -117,7 +117,6 @@ export function SchedulePageClient({
     week,
     semesterStart,
     loading,
-    isSlowNetwork,
     isUsingFallbackCache,
     error,
   } = useSchedule(
@@ -415,7 +414,9 @@ export function SchedulePageClient({
   return (
     <div className="min-h-dvh bg-transparent pb-6 text-sys-text-primary md:pb-8">
       <div>
-          <OfflineIndicator isSlowNetwork={isSlowNetwork} isUsingFallbackCache={isUsingFallbackCache} />
+          {!effectiveLoading && !error && week.length > 0 && (
+            <OfflineIndicator estimated={estimated} canRetry={isUsingFallbackCache} />
+          )}
           {!guest && <InstallPrompt />}
 
           {showDesktop && (
@@ -485,11 +486,6 @@ export function SchedulePageClient({
           )}
 
           <main id="main-content" tabIndex={-1} className="vt-main-content schedule-home focus:outline-none">
-            {estimated && !effectiveLoading && !error && (
-              <p role="status" className="mx-auto max-w-3xl p-3 text-center text-sm font-semibold text-sys-status-warnText">
-                Орієнтовний розклад з іншого тижня. Дати, заміни й час потребують перевірки.
-              </p>
-            )}
             {error && <div className="mx-auto max-w-3xl p-3">{hub}</div>}
           {/* Mobile Main Content (< 1024px) */}
           {showMobile && (

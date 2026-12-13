@@ -211,7 +211,6 @@ export function useSchedule(
   const [loading, setLoading] = useState(() =>
     Boolean(includeCancelled || initialGroupId || initialTeacherId)
   );
-  const [isSlowNetwork, setIsSlowNetwork] = useState(false);
   const [isUsingFallbackCache, setIsUsingFallbackCache] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lastNetworkFetchAtRef = useRef<number>(0);
@@ -550,28 +549,34 @@ export function useSchedule(
       }, 180);
     };
 
+    let visible: { key: string; estimated: boolean } | null = null;
     const fetchSchedule = (forceNetwork = false, silentRevalidate = false) => {
       const { keys, snapshot } = resolveCachedScheduleSnapshot(cacheRequest);
-      const hasCachedSchedule = Boolean(snapshot);
+      const keepVisible = silentRevalidate && visible?.key === keys.memKey;
       const usedCrossWeekFallback = Boolean(snapshot?.kind === "fallback" && !snapshot.isSameWeek);
 
-      setError(null);
-      if (snapshot) {
+      setIsUsingFallbackCache(false);
+      if (snapshot && !usedCrossWeekFallback) {
+        visible = { key: keys.memKey, estimated: false };
+        setError(null);
         if (snapshot.kind === "ssr") rememberPublicWeek(keys, snapshot.rawJson);
         if (lastRenderedWeekJsonRef.current !== snapshot.rawJson) {
           lastRenderedWeekJsonRef.current = snapshot.rawJson;
           if (snapshot.today) setToday(snapshot.today);
           setWeek(snapshot.week);
         }
-        setIsUsingFallbackCache(false);
         setLoading(false);
         if (snapshot.kind === "memory" && !forceNetwork && snapshot.isFresh) {
-          setIsSlowNetwork(false);
           scheduleAdjacentPrefetch();
           return;
         }
-      } else if (!silentRevalidate) {
+      } else if (!keepVisible) {
+        // Never display a different week's estimated lessons while the actual week is loading.
+        visible = null;
+        setError(null);
         lastRenderedWeekJsonRef.current = "";
+        setWeek([]);
+        setToday(null);
         setLoading(true);
       }
 
@@ -607,18 +612,25 @@ export function useSchedule(
             setWeek(weekResponse);
           }
 
+          visible = { key: keys.memKey, estimated: false };
           lastNetworkFetchAtRef.current = Date.now();
           setIsUsingFallbackCache(false);
-          setIsSlowNetwork(false);
           setError(null);
           scheduleAdjacentPrefetch();
         })
         .catch(() => {
           if (!isSubscribed || requestController?.signal.aborted) return;
-          setIsSlowNetwork(false);
-          if (!hasCachedSchedule) {
-            setError("Слабке з'єднання з інтернетом. Не вдалося завантажити розклад із сервера.");
+          if (keepVisible) {
+            setIsUsingFallbackCache(Boolean(visible?.estimated));
+            return;
+          }
+          if (!snapshot) {
+            setError("Не вдалося завантажити розклад.");
           } else if (usedCrossWeekFallback) {
+            visible = { key: keys.memKey, estimated: true };
+            lastRenderedWeekJsonRef.current = snapshot.rawJson;
+            setToday(snapshot.today);
+            setWeek(snapshot.week);
             setIsUsingFallbackCache(true);
           }
         })
@@ -636,9 +648,9 @@ export function useSchedule(
       invalidateGroupStatusCache();
       fetchSchedule(true, true);
     };
-    const handleVisibilityOrOnline = () => {
+    const handleVisibilityOrOnline = (event: Event) => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (Date.now() - lastNetworkFetchAtRef.current < 25_000) return;
+      if (event.type !== "online" && Date.now() - lastNetworkFetchAtRef.current < 25_000) return;
       fetchSchedule(true, true);
     };
 
@@ -815,7 +827,6 @@ export function useSchedule(
     week,
     semesterStart,
     loading,
-    isSlowNetwork,
     isUsingFallbackCache,
     error,
     setToday,

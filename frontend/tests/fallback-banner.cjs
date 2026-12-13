@@ -303,13 +303,15 @@ async function verifyPendingWeek(exact) {
       mod.useSchedule(anchor, false, [{ id: 15, name: "85" }], [{ id: 1, name: "Іванов І.І." }], 15)
     );
 
-  // The displayed week is usable before the network response.
+  // Only exact dates may be displayed before the network response.
   let state = await flushAsyncAndRender(render, 2);
-  assert.equal(state.loading, false);
-  assert.equal(state.week.length, 1);
-  assert.equal(state.week[0].lessons[0].subject_name, exact ? "Фізика" : "Математика");
+  assert.equal(state.loading, !exact);
+  assert.equal(state.week.length, exact ? 1 : 0);
+  if (exact) {
+    assert.equal(state.week[0].lessons[0].subject_name, "Фізика");
+    assert.equal(state.week[0].date, "2026-11-09");
+  }
   const shown = state.week;
-  assert.equal(state.week[0].date, "2026-11-09");
   assert.equal(state.isUsingFallbackCache, false, "must NOT show server-unavailable banner while fetch is still pending");
 
   // Unchanged data should not remount the lessons.
@@ -389,6 +391,7 @@ test("isUsingFallbackCache turns on ONLY if fetch fails on cross-week fallback a
   let state = await flushAsyncAndRender(render, 6);
   assert.equal(state.isUsingFallbackCache, true, "genuine 503 failure on cross-week fallback sets banner");
   assert.equal(state.error, null);
+  assert.equal(state.week[0].estimatedFrom, "2026-11-16");
 
   // Simulate user clicking "Оновити" (invalidateScheduleCache -> schedule:refresh)
   shouldFail = false;
