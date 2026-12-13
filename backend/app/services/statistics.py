@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import joinedload, selectinload, load_only
 
 from app.models import (
     Curriculum,
@@ -14,7 +14,7 @@ from app.models import (
     SchedulePeriod,
     SchedulePeriodSlot,
     ImportedScheduleChange,
-    Teacher,
+    Teacher, Subject,
 )
 from app.models.lesson_notes import LessonOccurrenceNote
 from app.services.settings import settings_service
@@ -31,14 +31,12 @@ async def group_statistics(
     group_curr_filters = [Curriculum.group_id == group.id]
     if active_term:
         group_curr_filters.append(Curriculum.term_id == active_term.id)
-    curricula = (
-        await db.scalars(
-            select(Curriculum)
-            .where(*group_curr_filters)
-            .options(joinedload(Curriculum.subject))
-        )
-    ).unique().all()
-    scheduled, total_hours, _, weekly_hours = await _scheduled_hours(
+    curricula = (await db.execute(
+        select(Curriculum.subject_id, Subject.name, func.sum(Curriculum.total_hours))
+        .join(Subject, Curriculum.subject_id == Subject.id).where(*group_curr_filters)
+        .group_by(Curriculum.subject_id, Subject.name)
+    )).all()
+    scheduled, total_hours, _, weekly_hours, daily_hours = await _scheduled_hours(
         db, semester_start, through_date, group_id=group.id
     )
 
@@ -56,10 +54,8 @@ async def group_statistics(
     ).all()
     notes_by_subject = {subj_id: cnt for subj_id, cnt in notes_rows}
 
-    planned_by_subject: dict[int, int] = defaultdict(int)
-    names = {item.subject_id: item.subject.name for item in curricula}
-    for item in curricula:
-        planned_by_subject[item.subject_id] += item.total_hours
+    planned_by_subject = {sid: hours for sid, _, hours in curricula}
+    names = {sid: name for sid, name, _ in curricula}
 
     subject_ids = set(planned_by_subject) | set(scheduled)
     entries = [
@@ -88,6 +84,7 @@ async def group_statistics(
         "total_hours": total_hours,
         "planned_hours": sum(planned_by_subject.values()),
         "weekly_hours": weekly_hours,
+        "daily_hours": daily_hours,
         "entries": entries,
     }
 
@@ -98,7 +95,7 @@ async def teacher_statistics(
     semester_start: date,
     through_date: date,
 ) -> dict:
-    scheduled, total_hours, teacher_subjects, weekly_hours = await _scheduled_hours(
+    scheduled, total_hours, teacher_subjects, weekly_hours, daily_hours = await _scheduled_hours(
         db, semester_start, through_date, teacher_id=teacher.id
     )
     entries = [
@@ -127,16 +124,11 @@ async def teacher_statistics(
     teacher_curr_filters = [or_(Curriculum.teacher_id == teacher.id, Curriculum.second_teacher_id == teacher.id)]
     if active_term:
         teacher_curr_filters.append(Curriculum.term_id == active_term.id)
-    curricula = (
-        await db.scalars(
-            select(Curriculum).where(*teacher_curr_filters)
-        )
-    ).all()
-    planned_by_subject: dict[int, int] = defaultdict(int)
-    for c in curricula:
-        if c.subject_id is not None and c.total_hours:
-            planned_by_subject[c.subject_id] += c.total_hours
-    planned_hours_val = sum(c.total_hours for c in curricula)
+    planned_by_subject = dict((await db.execute(
+        select(Curriculum.subject_id, func.sum(Curriculum.total_hours))
+        .where(*teacher_curr_filters).group_by(Curriculum.subject_id)
+    )).all())
+    planned_hours_val = sum(planned_by_subject.values())
     planned_hours = planned_hours_val if planned_hours_val > 0 else None
 
     subjects_list = [
@@ -161,6 +153,7 @@ async def teacher_statistics(
         "total_hours": total_hours,
         "planned_hours": planned_hours,
         "weekly_hours": weekly_hours,
+        "daily_hours": daily_hours,
         "entries": entries,
         "groups": groups,
         "subjects": subjects_list,
@@ -174,7 +167,7 @@ async def _scheduled_hours(
     *,
     group_id: int | None = None,
     teacher_id: int | None = None,
-) -> tuple[dict[int, dict], int, dict[int, dict], int | None]:
+) -> tuple[dict[int, dict], int, dict[int, dict], int | None, dict[str, int]]:
     if group_id is not None:
         schedule_filter = Schedule.group_id == group_id
     else:
@@ -187,7 +180,7 @@ async def _scheduled_hours(
         await db.scalars(
             select(Schedule)
             .where(Schedule.is_active.is_(True), schedule_filter)
-            .options(joinedload(Schedule.group), joinedload(Schedule.subject), joinedload(Schedule.version))
+            .options(joinedload(Schedule.group).load_only(Group.name), joinedload(Schedule.subject).load_only(Subject.name))
         )
     ).unique().all()
     periods = (
@@ -198,9 +191,9 @@ async def _scheduled_hours(
                 SchedulePeriod.end_date >= semester_start,
             )
             .options(
-                selectinload(SchedulePeriod.groups),
-                selectinload(SchedulePeriod.slots).joinedload(SchedulePeriodSlot.group),
-                selectinload(SchedulePeriod.slots).joinedload(SchedulePeriodSlot.subject),
+                selectinload(SchedulePeriod.groups).load_only(Group.id),
+                selectinload(SchedulePeriod.slots).joinedload(SchedulePeriodSlot.group).load_only(Group.name),
+                selectinload(SchedulePeriod.slots).joinedload(SchedulePeriodSlot.subject).load_only(Subject.name),
             )
         )
     ).unique().all()
@@ -227,10 +220,8 @@ async def _scheduled_hours(
             select(ImportedScheduleChange)
             .where(*imp_conds)
             .options(
-                joinedload(ImportedScheduleChange.group),
-                joinedload(ImportedScheduleChange.subject),
-                joinedload(ImportedScheduleChange.teacher),
-                joinedload(ImportedScheduleChange.second_teacher),
+                joinedload(ImportedScheduleChange.group).load_only(Group.name),
+                joinedload(ImportedScheduleChange.subject).load_only(Subject.name),
             )
         )
     ).unique().all()
@@ -261,10 +252,8 @@ async def _scheduled_hours(
             select(ScheduleOverride)
             .where(*ovr_conds)
             .options(
-                joinedload(ScheduleOverride.group),
-                joinedload(ScheduleOverride.subject),
-                joinedload(ScheduleOverride.teacher),
-                joinedload(ScheduleOverride.second_teacher),
+                joinedload(ScheduleOverride.group).load_only(Group.name),
+                joinedload(ScheduleOverride.subject).load_only(Subject.name),
             )
         )
     ).unique().all()
@@ -288,7 +277,9 @@ async def _scheduled_hours(
         overrides_by_date[ovr.date].append(ovr)
 
     from app.models.entities import ScheduleVersion
-    active_versions = (await db.scalars(select(ScheduleVersion).where(ScheduleVersion.is_active.is_(True)).order_by(ScheduleVersion.valid_from.desc()))).all()
+    active_versions = (await db.scalars(select(ScheduleVersion).where(ScheduleVersion.is_active.is_(True)).options(
+        load_only(ScheduleVersion.id, ScheduleVersion.valid_from, ScheduleVersion.valid_until)
+    ).order_by(ScheduleVersion.valid_from.desc()))).all()
     semester_end = await settings_service.get_configured_semester_end(db)
     sem_week_end = semester_start + timedelta(days=6)
     version_window_end = (
@@ -546,7 +537,10 @@ async def _scheduled_hours(
             weeks_count = max(1, (through_date - semester_start).days // 7)
             weekly_hours = round(total_hours / weeks_count)
 
-    return result, total_hours, teacher_subjects, weekly_hours
+    daily_hours = defaultdict(int)
+    for key in unique_lessons:
+        daily_hours[key[0].isoformat()] += 2
+    return result, total_hours, teacher_subjects, weekly_hours, dict(sorted(daily_hours.items()))
 
 
 def _record_lesson(

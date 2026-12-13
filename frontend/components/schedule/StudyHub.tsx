@@ -7,7 +7,8 @@ import type { FullTaskItem } from "../TaskCardItem";
 import { formatKyivDateIso } from "../../lib/date";
 import { pendingDeadlines, readPlan, type PlanItem } from "../../lib/schedule/study";
 import { canNotify, readAlerts, refreshDeadlines } from "../../lib/schedule/deviceAlerts";
-import { HistoryIcon, BellIcon, BuildingIcon, ClipboardListIcon, UsersIcon, ChevronRightIcon, LightbulbIcon, CloseIcon, ShareUploadIcon } from "../ui/Icons";
+import type { Visibility } from "./useLessonVisibility";
+import { SlidersIcon, BarChartIcon, HistoryIcon, BellIcon, BuildingIcon, ClipboardListIcon, UsersIcon, ChevronRightIcon, LightbulbIcon, CloseIcon, ShareUploadIcon } from "../ui/Icons";
 import { AppDialog } from "../ui/AppDialog";
 import { useLocalAlerts } from "./useLocalAlerts";
 import { useWeekChanges } from "./WeekChanges";
@@ -34,11 +35,14 @@ const tools = [
   { id: "plan", text: "Мій план", icon: ClipboardListIcon },
   { id: "notes", text: "Особисті нотатки", icon: ClipboardListIcon },
   { id: "rooms", text: "Аудиторії", icon: BuildingIcon },
+  { id: "visibility", text: "Видимість пар", icon: SlidersIcon },
+  { id: "load", text: "Навантаження за семестр", icon: BarChartIcon },
   { id: "compare", text: "Порівняти", icon: UsersIcon },
   { id: "alerts", text: "Сповіщення", icon: BellIcon },
 ] as const;
 
 export interface HubContext {
+  visibility: Visibility;
   week: ScheduleResponse[];
   day: ScheduleResponse;
   owner: string;
@@ -62,6 +66,8 @@ const menuItem = "flex w-full items-center gap-3 px-3 min-h-12 rounded-xl text-s
 
 export function StudyHub({ verifiedWeek, onGuide, onShare, onJump, ...props }: HubContext & HubActions) {
   const history = useWeekChanges();
+  const hiddenCount = props.week.reduce((sum,d,i) =>
+    sum + d.lessons.length - (props.visibility.visible[i]?.lessons.length ?? 0), 0);
   const changesDescription = useId();
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<typeof tools[number]["id"] | null>(null);
@@ -108,6 +114,10 @@ export function StudyHub({ verifiedWeek, onGuide, onShare, onJump, ...props }: H
 
   return (
     <>
+      {hiddenCount > 0 && <button type="button" title="Керувати прихованими парами" aria-label={"Приховано пар за тиждень · " + hiddenCount}
+        onClick={()=>setPanel("visibility")} className="min-h-11 px-1 text-xs text-sys-accent font-semibold flex items-center gap-1">
+        <SlidersIcon className="size-4" />{hiddenCount}
+      </button>}
       <button type="button" aria-label="Дії з розкладом" aria-describedby={history.changes.length ? changesDescription : undefined} aria-haspopup="dialog" title={history.changes.length ? "Є зміни в розкладі" : "Дії з розкладом"}
         onClick={() => setOpen(true)}
         className="relative inline-flex items-center justify-center size-11 rounded-xl text-sys-text-secondary hover:bg-sys-accent/10 hover:text-sys-accent">

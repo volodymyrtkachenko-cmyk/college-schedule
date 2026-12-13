@@ -24,6 +24,9 @@ const GradesView = dynamic(() => import("../GradesView").then((m) => m.GradesVie
 
 interface DesktopScheduleSidebarProps {
   visible: boolean;
+  isCurrentWeek: boolean;
+  canChangeWeek: boolean;
+  onChangeWeek: () => void;
   shouldReduceMotion: boolean;
   mode: "student" | "teacher";
   groupId: number | null;
@@ -55,7 +58,7 @@ interface DesktopScheduleSidebarProps {
 }
 
 export function DesktopScheduleSidebar({
-  visible,
+  visible, isCurrentWeek, onChangeWeek, canChangeWeek,
   shouldReduceMotion,
   mode,
   groupId,
@@ -182,6 +185,10 @@ export function DesktopScheduleSidebar({
               </h2>
             </div>
 
+            <button type="button" onClick={onChangeWeek} disabled={!canChangeWeek}
+              className="min-h-10 shrink-0 rounded-xl px-2 text-xs font-semibold text-sys-accent hover:bg-sys-bg disabled:opacity-50">
+              {isCurrentWeek ? "Наступний →" : "Цей тиждень"}
+            </button>
             <button
               type="button"
               onClick={onToggleFocusMode}

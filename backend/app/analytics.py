@@ -1,5 +1,4 @@
 import time
-import hashlib
 from collections import Counter
 
 # Aggregate successful weekly timetable responses only. No request or visitor keys.
@@ -22,7 +21,6 @@ def operations_summary():
         "popular": _group_reads.most_common(10),
     }
 
-from fastapi import Request
 
 # In-memory presence tracker
 # Maps tab/session identifiers (sid:client_tab) to user presence info:
@@ -35,60 +33,16 @@ ACTIVE_WINDOW = 95
 
 MAX_TRACKED_USERS = 5000
 
-from app.core.rate_limit import get_real_client_ip
 
-def get_client_ip(request: Request) -> str:
-    return get_real_client_ip(request)
-
-def track_request(request: Request):
-    path = request.url.path
-    if path in ("/api/health", "/api/metrics") or not path.startswith("/api/"):
-        return
-
-    # Check for session id from query param or header
-    sid = request.query_params.get("sid") or request.headers.get("X-Session-Id")
-
-    # Only track active user presence from /api/ping or requests explicitly tagged with sid.
-    # We do NOT fallback to IP+UA for untagged requests because that causes duplicate
-    # phantom entries alongside sid heartbeats and incorrectly collapses multiple users on the same Wi-Fi.
-    if not sid and path != "/api/ping":
-        return
-
-    if not sid:
-        ip = get_client_ip(request)
-        ua = request.headers.get("user-agent", "unknown")
-        sid = hashlib.md5(f"{ip}-{ua}".encode()).hexdigest()
-
-    sid = (sid or "")[:128]
+def record_presence(sid, leave, user=None):
     identifier = f"sid:{sid}"
-
-    # If the user closes the tab/app, the frontend sends a leave beacon
-    if request.query_params.get("leave") == "1":
+    if leave:
         _active_users.pop(identifier, None)
         return
-
-    reported_role = request.query_params.get("role") or "guest"
-    username = (request.query_params.get("u") or "")[:100]
-    name = (request.query_params.get("n") or "")[:150]
-
-    # Verify authorization strictly via Authorization Bearer header if staff role is reported
-    role = "guest"
-    auth_header = request.headers.get("Authorization")
-    if auth_header and auth_header.startswith("Bearer "):
-        token = auth_header.split(" ", 1)[1].strip()
-        try:
-            from app.core.security import decode_token
-            payload = decode_token(token, expected_type="access")
-            verified_role = payload.get("role")
-            if verified_role in ("admin", "editor"):
-                role = verified_role
-                username = str(payload.get("sub") or username)
-        except Exception:
-            role = "guest"
-
-    if role == "guest":
-        username = ""
-        name = ""
+    staff = user is not None and user.role in ("admin", "editor")
+    role = user.role if staff else "guest"
+    username = user.username if staff else ""
+    name = user.name if staff else ""
 
     _active_users[identifier] = {
         "last_seen": time.time(),

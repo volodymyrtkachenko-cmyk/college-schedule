@@ -11,29 +11,20 @@ export function Heartbeat() {
   userRef.current = user;
 
   useEffect(() => {
-    let clientId = "";
+    const randomId = () => crypto.getRandomValues(new Uint32Array(3)).join("-");
+    const tabId = randomId();
+    let clientId = randomId();
     try {
-      clientId = localStorage.getItem("pulse_client_id") || "";
-      if (!clientId) {
-        clientId = Math.random().toString(36).substring(2, 12);
-        localStorage.setItem("pulse_client_id", clientId);
+      const key = "pulse_client_id";
+      const today = new Date().toISOString().slice(0, 10);
+      const previous = localStorage.getItem(key) || "";
+      if (previous.startsWith(today + "-")) clientId = previous;
+      else {
+        clientId = today + "-" + clientId;
+        localStorage.setItem(key, clientId);
       }
-    } catch {
-      clientId = Math.random().toString(36).substring(2, 12);
-    }
-
-    let tabId = "";
-    try {
-      tabId = sessionStorage.getItem("pulse_tab_id") || "";
-      if (!tabId) {
-        tabId = Math.random().toString(36).substring(2, 9);
-        sessionStorage.setItem("pulse_tab_id", tabId);
-      }
-    } catch {
-      tabId = Math.random().toString(36).substring(2, 9);
-    }
-
-    const sessionId = `${clientId}_${tabId}`;
+    } catch { /* In-memory presence only. */ }
+    const sessionId = clientId + "_" + tabId;
     const baseUrl = process.env.NEXT_PUBLIC_API_URL || BACKEND_API_URL || "";
 
     const ping = async () => {
@@ -41,17 +32,6 @@ export function Heartbeat() {
       if (typeof navigator !== "undefined" && (navigator as any).connection?.saveData) return;
 
       const currentUser = userRef.current;
-      const role = currentUser?.role || "guest";
-      const username = currentUser?.username || "";
-      const name = currentUser?.name || "";
-
-      const params = new URLSearchParams({
-        sid: sessionId,
-        role,
-      });
-      if (username) params.set("u", username);
-      if (name) params.set("n", name);
-
       let authHeader = "";
       if (currentUser) {
         try {
@@ -62,7 +42,8 @@ export function Heartbeat() {
         } catch {}
       }
 
-      fetch(`${baseUrl}/api/ping?${params.toString()}`, {
+      fetch(`${baseUrl}/api/ping`, {
+        method: "POST", body: sessionId, cache: "no-store",
         headers: authHeader ? { Authorization: authHeader } : {},
         keepalive: true,
         priority: "low",
@@ -97,13 +78,12 @@ export function Heartbeat() {
 
     const handleLeave = () => {
       if (typeof navigator !== "undefined" && navigator.onLine && navigator.sendBeacon) {
-        navigator.sendBeacon(`${baseUrl}/api/ping?sid=${sessionId}&leave=1`);
+        navigator.sendBeacon(`${baseUrl}/api/ping?leave=1`, sessionId);
       }
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("pagehide", handleLeave);
-    window.addEventListener("beforeunload", handleLeave);
 
     return () => {
       if (initialTimer) clearTimeout(initialTimer);
@@ -113,7 +93,6 @@ export function Heartbeat() {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("pagehide", handleLeave);
-      window.removeEventListener("beforeunload", handleLeave);
     };
   }, []);
 

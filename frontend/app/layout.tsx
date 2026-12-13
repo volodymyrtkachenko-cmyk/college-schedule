@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Manrope, Rubik } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "../lib/auth";
+import { AppUpdate } from "../components/AppUpdate";
 import { Heartbeat } from "../components/Heartbeat";
 import { ToastProvider } from "../components/ToastProvider";
 import { ThemeProvider } from "../lib/useTheme";
@@ -321,6 +322,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                     <AppBackdrop />
                     <div className="app-content-layer relative z-[1]">
                       <Heartbeat />
+                      <AppUpdate />
                       <OnboardingGate>{children}</OnboardingGate>
                       <BottomNav />
                     </div>

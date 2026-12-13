@@ -9,11 +9,14 @@ import type { pendingDeadlines, PlanItem } from "../../lib/schedule/study";
 import { AppDialog } from "../ui/AppDialog";
 import { CloseIcon, CheckIcon } from "../ui/Icons";
 import type { HubContext } from "./StudyHub";
+import { SemesterLoad } from "./SemesterLoad";
+import { LessonVisibility } from "./LessonVisibility";
 import { PersonalNotes } from "./PersonalNotes";
 import dynamic from "next/dynamic";
 const WeekExplorer = dynamic(() => import("./WeekExplorer").then(m => m.WeekExplorer), { ssr: false, loading: () => <p role="status">Завантаження…</p> });
 
 const titles = {
+  visibility: "Видимість пар", load: "Навантаження за семестр",
   notes: "Особисті нотатки", plan: "Мій план", rooms: "Вільні аудиторії", compare: "Порівняння розкладів", alerts: "Сповіщення",
 };
 
@@ -251,7 +254,8 @@ export default function StudyDialog(props: Props) {
           <button type="button" onClick={props.onClose} aria-label="Закрити" className="grid size-11 place-items-center hover:bg-sys-bg rounded-xl"><CloseIcon className="size-5" /></button>
         </div>
         <section className="overflow-y-auto overscroll-contain p-4 sm:p-6">
-          {props.panel === "notes" ? <PersonalNotes {...props} /> : props.panel === "plan" ? <Plan {...props} /> : props.panel === "alerts" ? <Alerts {...props} /> :
+          {props.panel === "visibility" ? <LessonVisibility {...props} /> : props.panel === "load" ? <SemesterLoad {...props} /> :
+            props.panel === "notes" ? <PersonalNotes {...props} /> : props.panel === "plan" ? <Plan {...props} /> : props.panel === "alerts" ? <Alerts {...props} /> :
             <WeekExplorer {...props} rooms={props.panel === "rooms"} />}
         </section>
       </div>

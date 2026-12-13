@@ -34,6 +34,30 @@ async def sec_client():
 
 
 @pytest.mark.anyio
+async def test_presence_uses_short_body_and_ignores_client_staff_fields(sec_client, monkeypatch):
+    from app import analytics
+    monkeypatch.setattr(analytics, "_active_users", {})
+    client, _ = sec_client
+    result = await client.post("/api/ping", content="sample_tab")
+    assert result.status_code == 200
+    assert analytics.get_system_metrics()["online_details"]["guests"] == 1
+    await client.post("/api/ping?leave=1", content="sample_tab")
+    assert not analytics.get_online_count()
+    assert (await client.post("/api/ping", content="a"*129)).status_code == 413
+
+
+@pytest.mark.anyio
+async def test_private_routes_and_errors_are_not_cached(sec_client):
+    client, _ = sec_client
+    for path in ("/api/health/system", "/api/drafts/", "/api/auth/me", "/api/not-a-route"):
+        reply = await client.get(path)
+        assert reply.status_code in (401, 403, 404)
+        assert "no-store" in reply.headers["cache-control"]
+        assert reply.headers["x-content-type-options"] == "nosniff"
+        assert reply.headers["referrer-policy"] == "no-referrer"
+
+
+@pytest.mark.anyio
 async def test_empty_configured_teacher_pin_is_never_valid(sec_client):
     client, sessions = sec_client
 

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useId, useMemo, useCallback } from "react";
 import { formatKyivDateIso, getSyncedNow } from "../lib/date";
 import {
+  addDaysToCalendarIso, getCalendarWeekdayMon0, getMondayCalendarIso,
   buildCalendarMonthGrid,
   canNavigateCalendarNextMonth,
   canNavigateCalendarPrevMonth,
@@ -47,6 +48,8 @@ export function DatePickerModal({
   onSelectDate,
 }: DatePickerModalProps) {
   const titleId = useId();
+  const today = todayDateIso || formatKyivDateIso(getSyncedNow());
+  const monday = addDaysToCalendarIso(getMondayCalendarIso(today), getCalendarWeekdayMon0(today) >= 5 ? 7 : 0);
   const effectiveMinIso = minDateIso ?? semesterStartIso ?? null;
   const effectiveMaxIso = maxDateIso ?? null;
 
@@ -256,6 +259,18 @@ export function DatePickerModal({
           </div>
         </div>
 
+        <div className="grid grid-cols-2 gap-2 mt-3">
+          {["Цей тиждень","Наступний тиждень"].map((label,i) => {
+            const start = addDaysToCalendarIso(monday,i*7);
+            const target = addDaysToCalendarIso(start, Math.min(4,getCalendarWeekdayMon0(selectedDateIso || today)));
+            const enabled = (!effectiveMinIso || addDaysToCalendarIso(start,4) >= effectiveMinIso) &&
+              (!effectiveMaxIso || start <= effectiveMaxIso);
+            return <button type="button" key={label} disabled={!enabled} aria-pressed={getMondayCalendarIso(selectedDateIso || today)===start}
+              className="min-h-11 rounded-xl bg-sys-bg text-xs font-semibold aria-pressed:text-sys-accent disabled:opacity-40"
+              onClick={() => handleSelect(effectiveMinIso && target < effectiveMinIso ? effectiveMinIso :
+                effectiveMaxIso && target > effectiveMaxIso ? effectiveMaxIso : target)}>{label}</button>;
+          })}
+        </div>
         {/* Footer actions: Jump to today + Current preview info */}
         <div className="mt-3.5 pt-2.5 border-t border-sys-border/60 flex items-center justify-between gap-2">
           <div className="text-[11px] text-sys-text-secondary truncate">

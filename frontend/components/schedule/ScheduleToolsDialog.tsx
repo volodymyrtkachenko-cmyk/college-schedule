@@ -6,18 +6,21 @@ import { calendarDateIsoToUtcDate, UKR_DAY_MONTH_LONG_FMT, UKR_WEEKDAY_LONG_FMT 
 import { buildTelegramShareText, formatLessonCount } from "../../lib/format";
 import { formatWeekShareText } from "../../lib/schedule";
 import { buildCalendar, calendarSubscription, downloadCalendar } from "../../lib/schedule/calendarExport";
-import { isChange, lessonKey, resolveScheduleOwnerLabel } from "../../lib/schedule/dayHelpers";
-import { filterWeek, weekEntries, type Audience, type WeekFilter } from "../../lib/schedule/planner";
+import { resolveScheduleOwnerLabel } from "../../lib/schedule/dayHelpers";
+import { type Audience } from "../../lib/schedule/planner";
 import { scheduleShareUrl } from "../../lib/schedule/shareLink";
 import { useTheme } from "../../lib/useTheme";
 import { useToast } from "../ToastProvider";
 import { AppDialog } from "../ui/AppDialog";
-import { CalendarIcon, ChevronRightIcon, ClipboardListIcon, CloseIcon, LinkIcon, SearchIcon } from "../ui/Icons";
+import { CalendarIcon, ClipboardListIcon, CloseIcon, LinkIcon } from "../ui/Icons";
+import { WeekFinder } from "./WeekFinder";
+import type { QuickJumpTarget } from "../../lib/quickJump";
 import type { ScheduleTool } from "./ScheduleActions";
 
 type WeekContext = Parameters<typeof formatWeekShareText>[0];
 
-interface Props {
+export interface ScheduleToolsProps {
+  onJump: (target: QuickJumpTarget) => void;
   tool: ScheduleTool;
   audience: Audience;
   context: WeekContext;
@@ -31,76 +34,9 @@ function dayLabel(date: string) {
   return UKR_WEEKDAY_LONG_FMT.format(d) + ", " + UKR_DAY_MONTH_LONG_FMT.format(d);
 }
 
-const filters = [
-  ["all", "Усі"],
-  ["changes", "Зміни"],
-  ["events", "Події"],
-] as const;
-
-function WeekFinder({ context, audience, onSelect }: Pick<Props, "context" | "audience" | "onSelect">) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<WeekFilter>("all");
-  const entries = useMemo(() => weekEntries(context.week, audience), [context.week, audience]);
-  const results = filterWeek(entries, query, filter);
-
-  return (
-    <>
-      <div className="px-4 sm:px-5 pb-3 border-b border-sys-border">
-        <label className="flex h-12 gap-2 items-center border border-sys-border bg-sys-bg focus-within:border-sys-accent rounded-xl px-3">
-          <SearchIcon className="size-5 text-sys-text-secondary shrink-0" />
-          <input ref={node => {
-            // Native showModal() selects the autofocus element after the dialog opens.
-            if (node) node.autofocus = matchMedia("(pointer: fine)").matches;
-          }} type="search" aria-label="Пошук занять" placeholder="Предмет, викладач, група, аудиторія"
-            value={query} onChange={e => setQuery(e.target.value)}
-            className="w-full min-w-0 bg-transparent text-base outline-none placeholder:text-sm placeholder:text-sys-text-muted" />
-        </label>
-        <div className="mt-3 flex gap-1.5 items-center">
-          {filters.map(([value, label]) => (
-            <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}
-              className={`min-h-9 px-3 rounded-lg text-sm font-semibold ${filter === value ? "bg-sys-accentSolid text-sys-onAccent" : "text-sys-text-secondary hover:bg-sys-bg"}`}>
-              {label}
-            </button>
-          ))}
-          <span role="status" className="ml-auto text-xs text-sys-text-secondary">{formatLessonCount(results.length)}</span>
-        </div>
-      </div>
-      <div key={filter + query} className="h-[52dvh] max-h-[28rem] min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 pb-4">
-        {results.length === 0 && (
-          <div className="py-10 text-center">
-            <p className="font-semibold">Занять не знайдено</p>
-            {(query || filter !== "all") &&
-              <button type="button" className="mt-2 p-2 text-sm text-sys-accent" onClick={() => { setQuery(""); setFilter("all"); }}>Скинути фільтри</button>}
-          </div>
-        )}
-        {results.map(({ date, lesson, title, secondary, place }, i) => (
-          <div key={lessonKey(date, lesson)}>
-            {date !== results[i - 1]?.date &&
-              <h3 className="pt-4 pb-1 text-xs font-bold text-sys-accent first-letter:uppercase">{dayLabel(date)}</h3>}
-            <button type="button" className="flex w-full min-h-16 gap-3 py-3 items-center border-b border-sys-border/60 text-left hover:bg-sys-bg"
-              onClick={() => onSelect(date, lesson)}>
-              <span className="shrink-0 text-sm font-bold tabular-nums">{lesson.time.split(/[-–—]/)[0]}</span>
-              <span className="flex-1 min-w-0 break-words">
-                <span className={`block font-semibold text-sm ${lesson.is_cancelled ? "line-through" : ""}`}>{title}</span>
-                <span className="block text-xs mt-1 text-sys-text-secondary">
-                  {[secondary, place].filter(Boolean).join(" · ")}
-                </span>
-                {isChange(lesson) && <span className="text-xs font-semibold text-sys-status-warnText">
-                  {lesson.moved_to_date ? "Перенесено" : lesson.is_cancelled ? "Скасовано" : "Заміна"}
-                </span>}
-              </span>
-              <ChevronRightIcon className="size-4 shrink-0 text-sys-text-muted" />
-            </button>
-          </div>
-        ))}
-      </div>
-    </>
-  );
-}
-
 const shareButton = "inline-flex items-center justify-center gap-2 rounded-xl border border-sys-border min-h-12 text-sm font-semibold hover:bg-sys-bg disabled:opacity-50";
 
-function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "onSelect">) {
+function ShareOptions({ context, audience, day, tool, onClose }: Omit<ScheduleToolsProps, "onSelect">) {
   const { resolvedTheme } = useTheme();
   const { showToast } = useToast();
   const [wholeWeek, setWholeWeek] = useState(tool.type === "share" && !tool.date);
@@ -277,7 +213,7 @@ function ShareOptions({ context, audience, day, tool, onClose }: Omit<Props, "on
   );
 }
 
-export function ScheduleToolsDialog(props: Props) {
+export function ScheduleToolsDialog(props: ScheduleToolsProps) {
   const finding = props.tool.type === "find";
   return (
     <AppDialog isOpen onClose={props.onClose} variant="sheet" maxHeight="90dvh" labelledBy="schedule-tool-title">

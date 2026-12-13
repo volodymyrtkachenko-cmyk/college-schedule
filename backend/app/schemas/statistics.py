@@ -40,6 +40,7 @@ class StatisticsResponse(BaseModel):
     through_date: date
     total_hours: int
     planned_hours: int | None = None
+    daily_hours: dict[str, int] = {}
     weekly_hours: int | None = None
     entries: list[StatisticsEntry]
     subjects: list[TeacherSubjectEntry] | None = None

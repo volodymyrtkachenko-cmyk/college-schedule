@@ -106,6 +106,9 @@ async def test_group_and_teacher_statistics_apply_week_types_and_calendar_period
     assert (practice["completed_hours"], practice["planned_hours"]) == (2, 0)
     assert group_result["total_hours"] == 6
     assert group_result["weekly_hours"] == 3
+    assert group_result["daily_hours"] == teacher_result["daily_hours"] == {
+        "2026-08-31": 2, "2026-09-01": 2, "2026-09-09": 2,
+    }
     assert teacher_result["total_hours"] == 6
     assert teacher_result["entries"] == [{"id": group.id, "name": group.name, "completed_hours": 6}]
     assert teacher_result["groups"] == [
@@ -157,6 +160,7 @@ async def test_teacher_total_counts_shared_stream_once_but_group_breakdown_keeps
     )
 
     assert result["total_hours"] == 2
+    assert result["daily_hours"] == {"2026-08-31": 2}
     assert sum(item["completed_hours"] for item in result["entries"]) == 4
 
 

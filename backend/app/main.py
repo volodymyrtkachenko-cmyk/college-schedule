@@ -1,14 +1,16 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import select
 
-from app.analytics import track_request
+from app.analytics import record_presence
+from app.core.security import get_current_user, bearer_scheme
+from app.database import get_db
 from app.config import settings
 from app.database import engine, async_session_factory
 from app.routers import schedule_versions, lesson_notes, terms as terms_router
@@ -218,9 +220,12 @@ async def analytics_middleware(request: Request, call_next):
     import time
     start_time = time.time()
     try:
-        track_request(request)
         response = await call_next(request)
-        if request.url.path.startswith(("/api/health/", "/api/drafts", "/api/auth", "/api/classroom", "/api/push/")):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        private = request.url.path.startswith(("/api/health/", "/api/drafts", "/api/auth", "/api/classroom",
+                                               "/api/users", "/api/ping", "/api/push/", "/api/metrics", "/api/admin"))
+        if private or response.status_code >= 400 or "authorization" in request.headers:
             response.headers["Cache-Control"] = "private, no-store"
         duration_ms = (time.time() - start_time) * 1000
         record_request_metrics(duration_ms, response.status_code >= 500)
@@ -259,7 +264,19 @@ app.include_router(events_router)
 app.include_router(classroom_router)
 
 @app.api_route("/api/ping", methods=["GET", "POST"])
-async def ping(leave: int = 0):
+async def ping(request: Request, leave: int = 0, credentials=Depends(bearer_scheme), db=Depends(get_db)):
+    # Older installed clients still send a query parameter. Never use client-supplied staff details.
+    sid = request.query_params.get("sid") or request.headers.get("X-Session-Id")
+    if not sid and request.method == "POST":
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 128:
+                raise HTTPException(413, "Завеликий запит")
+            body.extend(chunk)
+        sid = body.decode("ascii", "ignore")
+    if sid and len(sid) <= 128:
+        user = await get_current_user(credentials, db) if credentials and not leave else None
+        record_presence(sid, leave == 1, user)
     return {"status": "ok"}
 
 

@@ -48,7 +48,7 @@ async def get_cached_scope(db: AsyncSession, model: Any, entity_id: Optional[int
     sub_rev = cache_rev.group_rev.get(entity_id, 0) if is_group else cache_rev.any_rev
 
     # Reuse already-loaded active directory list when the group's row hasn't changed since boot/rev
-    if sub_rev == 0:
+    if sub_rev == 0 and _time.monotonic() - _DIR_CACHE_TS.get((model, rev), float("-inf")) < _DIR_CACHE_TTL:
         dir_rows = _DIR_CACHE.get((model, rev))
         if dir_rows is not None:
             found = next((r for r in dir_rows if getattr(r, "id", None) == entity_id), None)

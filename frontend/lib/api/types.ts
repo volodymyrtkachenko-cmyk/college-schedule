@@ -203,6 +203,7 @@ export interface TeacherGroupDetail {
 }
 
 export interface StatisticsResponse {
+  daily_hours?: Record<string, number>;
   mode: "student" | "teacher";
   semester_start: string;
   through_date: string;

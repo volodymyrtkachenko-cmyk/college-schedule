@@ -11,6 +11,8 @@ type PeriodBadgeMeta = ReturnType<typeof getPeriodMeta>;
 interface MobileChromeProps {
   mode: "student" | "teacher";
   mobileTab: MobileTab;
+  view: "today" | "week";
+  onView: (view: "today" | "week") => void;
   currentName?: string;
   isTeacherUnlocked: boolean;
   resolvedTheme?: "light" | "dark";
@@ -32,7 +34,7 @@ interface MobileChromeProps {
 
 export function MobileChrome({
   mode,
-  mobileTab,
+  mobileTab, view, onView,
   currentName,
   isTeacherUnlocked,
   resolvedTheme = "dark",
@@ -200,6 +202,11 @@ export function MobileChrome({
 
         {/* The guide is also available in the small-screen actions sheet. */}
         <div className={`flex items-center gap-1 shrink-0 ${mode === "teacher" && !isTeacherUnlocked && mobileTab === "schedule" ? "max-[379px]:hidden" : ""}`}>
+          {mobileTab === "schedule" && <button type="button"
+            className="hidden sm:block min-h-11 px-3 rounded-xl bg-sys-bg text-sm font-semibold text-sys-accent"
+            onClick={() => onView(view === "today" ? "week" : "today")}>
+            {view === "today" ? "Тиждень" : "День"}
+          </button>}
           {onToggleTheme && (
             <ThemeMorphButton
               resolvedTheme={resolvedTheme}

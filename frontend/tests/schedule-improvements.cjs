@@ -121,3 +121,26 @@ test("local archive keeps five reviews per week, isolates groups and ignores dup
   assert.equal(store.reviewLog("student:3")[0].changes[0].row.room, "108");
   assert.equal(store.reviewLog("teacher:3").length, 0);
 });
+
+test("visibility hides an occurrence only, leaving replacements, moved lessons and the source intact", () => {
+  const {visibleDay,visibilityId,hiddenIds} = loadTsModule("lib/schedule/visibility.ts");
+  const original = schedule([first,other])[0];
+  const id = visibilityId(monday,first);
+  const ids = hiddenIds(JSON.stringify([id,null]));
+  assert.equal(ids.size,1);
+  assert.equal(visibleDay(original,ids).lessons.length,1);
+  assert.equal(original.lessons.length,2);
+  assert.equal(visibleDay({...original,date:"2026-12-08"},ids).lessons.length,2);
+  for(const changes of [{is_replacement:true},{is_cancelled:true},{time:"12:00-13:00"},{teacher_id:99}]){
+    assert.equal(visibleDay({...original,lessons:[{...first,...changes}]},ids).lessons.length,1);
+  }
+  assert.equal(visibleDay(original,hiddenIds("{")),original);
+});
+
+test("workload includes zero weeks, partial weeks and no weekends across calendar years", () => {
+  const {loadSummary} = loadTsModule("lib/schedule/loadSummary.ts");
+  const result = loadSummary({"2026-12-25":6,"2026-12-26":8,"2027-01-04":2,"2027-01-07":2},"2026-12-25","2027-01-05");
+  assert.equal(result.days,2);
+  assert.deepEqual(Array.from(result.weekdays),[2,0,0,0,6]);
+  assert.deepEqual(Array.from(result.weeks,x=>x.hours),[6,0,2]);
+});

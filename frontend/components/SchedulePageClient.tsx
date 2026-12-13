@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import dynamic from "next/dynamic";
-import { m, useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "framer-motion";
 import { canAccessAdmin, useAuth } from "../lib/auth";
 import { type ReferenceRecord, type ScheduleResponse } from "../lib/api";
 import { invalidateScheduleCache, useSchedule } from "../lib/hooks";
@@ -16,9 +16,10 @@ import { useTeacherAccess } from "../lib/useTeacherAccess";
 import { useTheme } from "../lib/useTheme";
 import { useOfflineRefresh } from "./schedule/useOfflineRefresh";
 import { useUserSettings } from "../lib/useUserSettings";
-import { useDesktopMotionEnabled, useViewportTier } from "../lib/useViewportTier";
+import { useViewportTier } from "../lib/useViewportTier";
 import { OfflineIndicator } from "./OfflineIndicator";
-import { ScheduleDay } from "./ScheduleDay";
+import { useLessonVisibility } from "./schedule/useLessonVisibility";
+import { visibleDay, visibilityId } from "../lib/schedule/visibility";
 import { useToast } from "./ToastProvider";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { getCalendarWeekdayMon0 } from "../lib/calendarDate";
@@ -37,10 +38,9 @@ const ScheduleToolsDialog = dynamic(() => import("./schedule/ScheduleToolsDialog
 const DayPager = dynamic(() => import("./DayPager").then((m) => m.DayPager));
 const MobileWeekDaysStrip = dynamic(() => import("./MobileWeekDaysStrip").then((m) => m.MobileWeekDaysStrip));
 const ScheduleWeekGrid = dynamic(() => import("./ScheduleWeekGrid").then((m) => m.ScheduleWeekGrid));
-const DesktopScheduleSidebar = dynamic(() => import("./schedule/DesktopScheduleSidebar").then(m => m.DesktopScheduleSidebar), { ssr: false });
-const DesktopFocusDaySwitcher = dynamic(() => import("./schedule/DesktopFocusDaySwitcher").then(m => m.DesktopFocusDaySwitcher), { ssr: false });
+const DesktopScheduleView = dynamic(() => import("./schedule/DesktopScheduleView").then(m => m.DesktopScheduleView),
+  { ssr: false, loading: () => <ScheduleLoadingSkeleton rows={4} /> });
 const DesktopToolbar = dynamic(() => import("./schedule/DesktopToolbar").then(m => m.DesktopToolbar), { ssr: false });
-const DesktopWeekHeaderBar = dynamic(() => import("./schedule/DesktopWeekHeaderBar").then((m) => m.DesktopWeekHeaderBar));
 const ContextSelectionModal = dynamic(() => import("./schedule/ContextSelectionModal").then((m) => m.ContextSelectionModal), { ssr: false });
 const WeekTypeBottomSheet = dynamic(() => import("./schedule/WeekTypeBottomSheet").then((m) => m.WeekTypeBottomSheet), { ssr: false });
 const DatePickerModal = dynamic(() => import("./DatePickerModal").then((m) => m.DatePickerModal), { ssr: false });
@@ -90,7 +90,6 @@ export function SchedulePageClient({
 }: SchedulePageClientProps) {
   const { resolvedTheme, toggleTheme } = useTheme();
   const { isMounted, isDesktop } = useViewportTier();
-  const desktopMotion = useDesktopMotionEnabled();
   useOfflineRefresh();
   const { settings, updateSetting } = useUserSettings();
   const reducedMotion = useReducedMotion();
@@ -296,7 +295,9 @@ export function SchedulePageClient({
 
   const guest = !isSetupComplete && !user;
   const showWelcome = guest && !initialMode && !initialGroupId && !initialTeacherId;
-  const effectiveDay = sel.selectedDaySchedule;
+  const hubTarget = mode === "student" ? groupId : teacherId;
+  const visibility = useLessonVisibility(mode, hubTarget, week);
+  const effectiveDay = useMemo(() => visibleDay(sel.selectedDaySchedule, visibility.ids), [sel.selectedDaySchedule, visibility.ids]);
   const effectiveLoading = !onboardingHydrated || loading;
 
   const handleMobileTasksSynced = useCallback(
@@ -323,12 +324,12 @@ export function SchedulePageClient({
     personalTeachers: inferFromClassroom ? personalTeachers : undefined,
     personalSubgroup: inferFromClassroom ? personalSubgroup : undefined,
   } as const;
-  const hubTarget = mode === "student" ? groupId : teacherId;
   const estimated = week.some(day => Boolean(day.estimatedFrom));
   const dayView = sel.view === "today";
   const toolsEnabled = !estimated && !error;
   const hub = useMemo(() => hubTarget ? (
     <StudyHub
+      visibility={visibility}
       verifiedWeek={verifiedWeek}
       key={mode + hubTarget}
       day={effectiveDay}
@@ -346,7 +347,7 @@ export function SchedulePageClient({
       onShare={toolsEnabled ? () => setTool({ type: "share", date: dayView ? effectiveDay.date : undefined }) : undefined}
     />
   ) : null, [
-    hubTarget, mode, effectiveDay, week, verifiedWeek, sel.currentName,
+    hubTarget, mode, effectiveDay, week, verifiedWeek, sel.currentName, visibility,
     groups, teachers, isLinked, hasGroupTaskAccess, allTasks, initialClassroomReady,
     toolsEnabled, dayView, setGuideHubOpen,
   ]);
@@ -457,6 +458,8 @@ export function SchedulePageClient({
             <MobileChrome
               mode={mode}
               mobileTab={sel.mobileTab}
+              view={sel.view}
+              onView={sel.handleViewChange}
               currentName={sel.currentName}
               isTeacherUnlocked={isTeacherUnlocked}
               resolvedTheme={resolvedTheme}
@@ -569,11 +572,11 @@ export function SchedulePageClient({
                         onSelectDay={sel.handleSelectDayIndex}
                         isCurrentWeek={isCurrentWeek}
                         todayIso={sel.todayActualIso}
-                        week={week}
+                        week={visibility.visible}
                       />
                     </div>
                   )}
-                  <div className="px-3 pb-3 pt-1">
+                  <div className="px-3 pb-3 pt-1 sm:px-6 sm:pb-5 sm:max-w-5xl sm:mx-auto">
                   {effectiveLoading ? (
                     <ScheduleLoadingSkeleton rows={3} />
                   ) : error ? (
@@ -617,7 +620,7 @@ export function SchedulePageClient({
                         {actions}
                       </div>
                       <ScheduleWeekGrid
-                        week={week}
+                        week={visibility.visible}
                         todayDate={sel.todayActualIso}
                         scheduleMode={mode}
                         canEdit={false}
@@ -674,161 +677,17 @@ export function SchedulePageClient({
                   onRetry={() => invalidateScheduleCache()}
                   onReturnBack={sel.handleReturnBack}
                 />
-              ) : (() => {
-                const weekHeaderNode = (
-                  <DesktopWeekHeaderBar
-                    actions={actions}
-                    weekRange={sel.weekRange}
-                    currentWeekNumber={sel.currentWeekNumber}
-                    weekType={sel.weekType}
-                    learningModeBadge={sel.headerLearningModeData}
-                    activeWeekPeriodMeta={sel.activeWeekPeriodMeta}
-                  />
-                );
-
-                const desktopViewContent =
-                  sel.view === "today" ? (
-                    <div className="w-full min-w-0 flex items-start justify-center overflow-x-clip">
-                      <div
-                        className={`w-full ${mode === "teacher" ? "max-w-[880px]" : "max-w-[760px]"} min-w-0`}
-                      >
-                        <DesktopFocusDaySwitcher
-                          actions={actions}
-                          visible={sel.isFocusEffective}
-                          shouldReduceMotion={shouldReduceMotion}
-                          mode={mode}
-                          currentWeekNumber={sel.currentWeekNumber}
-                          weekType={sel.weekType}
-                          weekRange={sel.weekRange}
-                          learningModeBadge={sel.headerLearningModeData}
-                          week={week}
-                          weekDaysMini={sel.weekDaysMini}
-                          selectedDayIndex={sel.selectedDayIndex}
-                          todayActualIso={sel.todayActualIso}
-                          onToggleFocusMode={sel.toggleFocusMode}
-                          onSelectDayIndex={sel.handleSelectDayIndex}
-                        />
-
-                        {sel.isAutoSelectedWeekendDay && (
-                          <p className="mb-1 text-sm text-sys-text-secondary">
-                            Сьогодні вихідний · показано найближчий навчальний день
-                          </p>
-                        )}
-
-                        <div className="relative w-full">
-                          <ScheduleDay
-                            schedule={effectiveDay}
-                            isToday={
-                              effectiveDay?.date === sel.todayActualIso &&
-                              !sel.isWeekend
-                            }
-                            scheduleMode={mode}
-                            onQuickJump={sel.handleQuickJump}
-                            onOpenSubjectHub={handleOpenSubjectHub}
-                            hideHeaderOnMobile={false}
-                            actions={!sel.isFocusEffective && actions}
-                            hideDayTitle={sel.isFocusEffective}
-                            focusRequest={focusRequest}
-                            currentTeacherId={mode === "teacher" ? teacherId : null}
-                            currentTeacherName={mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
-                            shouldReduceMotion={shouldReduceMotion}
-                            animateOnMount={sel.hasMotionInteracted}
-                            daySlideDir={sel.daySlideDir}
-                            dayMotionSeq={sel.dayMotionSeq}
-                            learningModeBadge={sel.headerLearningModeData}
-                          />
-                        </div>
-                      </div>
-
-                      <DesktopScheduleSidebar
-                        visible={!sel.isFocusEffective}
-                        shouldReduceMotion={shouldReduceMotion}
-                        mode={mode}
-                        groupId={groupId}
-                        currentGroupName={mode === "student" ? (sel.currentName ?? null) : null}
-                        weekStartStr={weekStartStr}
-                        onClassroomSynced={handleToolbarClassroomSynced}
-                        currentWeekNumber={sel.currentWeekNumber}
-                        weekType={sel.weekType}
-                        weekRange={sel.weekRange}
-                        weekDaysMini={sel.weekDaysMini}
-                        selectedDayIndex={sel.selectedDayIndex}
-                        todayActualIso={sel.todayActualIso}
-                        desktopSidebarTab={desktopSidebarTab}
-                        hasGroupTaskAccess={hasGroupTaskAccess}
-                        isLinked={isLinked}
-                        sidebarTaskGroups={sidebarTaskGroups}
-                        formattedSyncTime={formattedSyncTime}
-                        allTasks={allTasks}
-                        week={week}
-                        onToggleFocusMode={sel.toggleFocusMode}
-                        onSelectDayIndex={sel.handleSelectDayIndex}
-                        onChangeSidebarTab={setDesktopSidebarTab}
-                        onOpenSubjectHub={handleOpenSubjectHub}
-                      />
-                    </div>
-                  ) : (
-                    <div className="w-full min-w-0">
-                      {desktopMotion ? (
-                        <m.div
-                          initial={sel.hasMotionInteracted ? { opacity: 0, y: -10 } : false}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{
-                            y: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
-                            opacity: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
-                          }}
-                        >
-                          {weekHeaderNode}
-                        </m.div>
-                      ) : (
-                        weekHeaderNode
-                      )}
-                      <ScheduleWeekGrid
-                        week={week}
-                        todayDate={sel.todayActualIso}
-                        scheduleMode={mode}
-                        canEdit={false}
-                        onQuickJump={sel.handleQuickJump}
-                        onOpenSubjectHub={handleOpenSubjectHub}
-                        currentTeacherId={mode === "teacher" ? teacherId : null}
-                        currentTeacherName={mode === "teacher" ? (sel.selectedTeacher?.name ?? null) : null}
-                        onSelectDay={sel.handleSelectDayFromWeek}
-                        weekSlideDir={sel.weekSlideDir}
-                        animateOnMount={sel.hasMotionInteracted}
-                      />
-                    </div>
-                  );
-
-                if (desktopMotion) {
-                  return (
-                    <m.div
-                      key={sel.view}
-                      initial={
-                        sel.hasMotionInteracted
-                          ? { opacity: 0, y: sel.view === "week" ? 10 : 8 }
-                          : false
-                      }
-                      animate={{
-                        opacity: 1,
-                        y: 0,
-                        transition: {
-                          opacity: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
-                          y: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
-                        },
-                      }}
-                      className="w-full"
-                    >
-                      {desktopViewContent}
-                    </m.div>
-                  );
-                }
-
-                return (
-                  <div key={sel.view} className="w-full">
-                    {desktopViewContent}
-                  </div>
-                );
-              })()}
+              ) : (
+                <DesktopScheduleView
+                  sel={sel} actions={actions} mode={mode} isCurrentWeek={isCurrentWeek}
+                  shouldReduceMotion={shouldReduceMotion} week={visibility.visible} effectiveDay={effectiveDay}
+                  handleOpenSubjectHub={handleOpenSubjectHub} focusRequest={focusRequest}
+                  teacherId={teacherId} groupId={groupId} weekStartStr={weekStartStr}
+                  handleToolbarClassroomSynced={handleToolbarClassroomSynced} desktopSidebarTab={desktopSidebarTab}
+                  hasGroupTaskAccess={hasGroupTaskAccess} isLinked={isLinked} sidebarTaskGroups={sidebarTaskGroups}
+                  formattedSyncTime={formattedSyncTime} allTasks={allTasks} setDesktopSidebarTab={setDesktopSidebarTab}
+                />
+              )}
             </div>
           )}
           </main>
@@ -837,13 +696,19 @@ export function SchedulePageClient({
             <ScheduleToolsDialog
               tool={tool}
               audience={audience}
-              day={shareDate ? week.find(d => d.date === shareDate) ?? effectiveDay : effectiveDay}
+              day={shareDate ? week.find(d => d.date === shareDate) ?? sel.selectedDaySchedule : sel.selectedDaySchedule}
+              onJump={target => { setTool(null); sel.handleQuickJump(target); }}
               context={{
                 week, mode, groupId, teacherId, groups, teachers, subgroup,
                 weekRange: sel.weekRange, currentWeekNumber: sel.currentWeekNumber, weekType: sel.weekType,
               }}
               onSelect={(date, lesson) => {
                 setTool(null);
+                const id = visibilityId(date,lesson);
+                if (visibility.ids.has(id)) {
+                  visibility.change(id);
+                  setToast("Пару повернуто до розкладу", "success");
+                }
                 setJumpTarget(lessonKey(date, lesson));
                 sel.handleSelectDayFromWeek(date, getCalendarWeekdayMon0(date));
               }}
