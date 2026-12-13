@@ -25,3 +25,33 @@ test("XML and TXT point at the same public pages, with no hidden directory entri
     if (path !== "/") assert.ok(isOnboardingExemptPath(path), path);
   }
 });
+
+for (const missing of ["groups", "teachers"]) {
+  test(`both sitemaps reject an incomplete refresh when ${missing} fail`, async () => {
+    let down = true;
+    const browser = {
+      Response,
+      fetch: async url => down && url.endsWith("/" + missing)
+        ? new Response(null, { status: 503 })
+        : Response.json([{ name: url.endsWith("/groups") ? "75" : "Коваль А." }]),
+    };
+    const xml = loadTsModule("app/sitemap.ts", browser).default;
+    const txt = loadTsModule("app/sitemap.txt/route.ts", browser).GET;
+    const reason = new RegExp("no public " + missing);
+    await assert.rejects(xml(), reason);
+    await assert.rejects(txt(), reason);
+    down = false;
+    const urls = Array.from(await xml(), record => record.url);
+    assert.deepEqual(urls, (await (await txt()).text()).trim().split("\n"));
+    assert.ok(urls.some(url => url.endsWith("/group/75")));
+    assert.ok(urls.some(url => url.endsWith("/teacher/koval-a")));
+  });
+}
+
+test("a directory with only hidden teachers cannot replace a complete map", async () => {
+  const xml = loadTsModule("app/sitemap.ts", {
+    Response,
+    fetch: async url => Response.json([{ name: url.endsWith("/groups") ? "75" : "!Приховано" }]),
+  }).default;
+  await assert.rejects(xml(), /no public teachers/);
+});

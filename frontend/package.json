@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.cjs",
     "test:auth": "node --test tests/auth-races.cjs",
+    "check:seo": "python3 scripts/check-seo.py",
     "check:contrast": "node scripts/check-contrast.mjs"
   },
   "dependencies": {
