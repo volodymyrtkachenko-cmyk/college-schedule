@@ -201,7 +201,6 @@ export function AdminNav({ active }: { active: string }) {
   const [online, setOnline] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const sections = adminNavigation(user?.role, user?.role === "admin" ? query : "");
-  const [anomalyDraftsCount, setAnomalyDraftsCount] = useState(0);
 
   // Responsive Drawer state for mobile (< 1024px)
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -297,30 +296,6 @@ export function AdminNav({ active }: { active: string }) {
       document.removeEventListener("visibilitychange", fetchMetrics);
     };
   }, [user?.role]);
-
-  useEffect(() => {
-    if (user?.role !== "admin") return;
-    let cancelled = false;
-    const checkImportStatus = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const st = await api.importer.getStatus();
-        if (!cancelled && st) {
-          setAnomalyDraftsCount(st.anomaly_drafts_count || 0);
-        }
-      } catch {
-        // fail silently
-      }
-    };
-    void checkImportStatus();
-    const interval = setInterval(checkImportStatus, 60_000);
-    document.addEventListener("visibilitychange", checkImportStatus);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", checkImportStatus);
-    };
-  }, [user]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -432,10 +407,6 @@ export function AdminNav({ active }: { active: string }) {
                         title={item.title + " · " + item.keywords} className={linkClass(selected)}>
                         <Icon className="w-4 h-4 shrink-0 text-current" />
                         <span>{item.title}</span>
-                        {item.id === "import" && anomalyDraftsCount > 0 && (
-                          <span className="ml-auto inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold leading-none text-white bg-rose-700 rounded-full shadow-xs shrink-0"
-                            title={"Чернетки для перевірки · " + anomalyDraftsCount}>{anomalyDraftsCount}</span>
-                        )}
                       </Link>
                     );
                   })}
@@ -512,9 +483,6 @@ export function AdminNav({ active }: { active: string }) {
               <line x1="4" y1="6" x2="20" y2="6" />
               <line x1="4" y1="18" x2="20" y2="18" />
             </svg>
-            {anomalyDraftsCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-sys-bg" />
-            )}
           </button>
           <div className="flex items-center gap-2">
             <span className="text-[12px] font-black tracking-wider text-sys-accent bg-sys-accent/15 border border-sys-accent/25 px-1.5 py-0.5 rounded shadow-xs">
@@ -578,9 +546,6 @@ export function AdminNav({ active }: { active: string }) {
             <line x1="4" y1="6" x2="20" y2="6" />
             <line x1="4" y1="18" x2="20" y2="18" />
           </svg>
-          {anomalyDraftsCount > 0 && (
-            <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-sys-card" />
-          )}
         </button>
       )}
 

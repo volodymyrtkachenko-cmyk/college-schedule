@@ -283,14 +283,20 @@ export const apiConstraints = {
 };
 
 export const apiImporter = {
-  importData: async (token?: string, weeks: number = 1): Promise<ImporterResponse> => {
-    return request<ImporterResponse>(`/api/admin/import?weeks=${weeks}`, {
+  importData: async (
+    token?: string,
+    weeks: number = 2,
+    background: boolean = false,
+  ): Promise<ImporterResponse> => {
+    const query = `weeks=${weeks}${background ? "&background=true" : ""}`;
+    return request<ImporterResponse>(`/api/admin/import?${query}`, {
       method: "POST",
     }, true, true, token);
   },
   getStatus: async (token?: string): Promise<ImportStatusResponse> => {
     return request<ImportStatusResponse>("/api/admin/import/status", {
       method: "GET",
+      cache: "no-store",
     }, true, true, token);
   },
   getSettings: async (token?: string): Promise<ImportStatusResponse["settings"]> => {

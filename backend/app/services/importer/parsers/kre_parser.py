@@ -1,7 +1,8 @@
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import List, Optional
+from urllib.parse import parse_qs, urlsplit
 from selectolax.parser import HTMLParser
 import re
 
@@ -21,6 +22,8 @@ class ParsedWeek:
     groups: List[str] = field(default_factory=list)
     lessons: List[ParsedLesson] = field(default_factory=list)
     week_type: str = "both"  # "numerator", "denominator", "both"
+    active_group: Optional[str] = None
+    week_start: Optional[date] = None
 
 class ParseError(Exception):
     pass
@@ -52,10 +55,36 @@ class KREParser:
         if not active_group_node:
             raise ParseError("Cannot find active group on the page")
         active_group = active_group_node.text(strip=True)
+        week.active_group = active_group
+
+        # Resolve week_start (Monday) from active group href ?week=YYYY-MM-DD, falling back to .ktt-day data-day
+        active_href = active_group_node.attributes.get("href") or ""
+        if active_href:
+            week_param = (parse_qs(urlsplit(active_href).query).get("week") or [None])[0]
+            if week_param:
+                try:
+                    d_param = datetime.strptime(week_param.strip(), "%Y-%m-%d").date()
+                    week.week_start = d_param - timedelta(days=d_param.weekday())
+                except ValueError:
+                    pass
 
         # 2. Parse Days and lessons for the active group
         day_nodes = tree.css(".ktt-day")
+        if week.week_start is None:
+            for d_node in day_nodes:
+                d_attr = d_node.attributes.get("data-day")
+                if d_attr:
+                    try:
+                        d_val = datetime.strptime(d_attr.strip(), "%Y-%m-%d").date()
+                        week.week_start = d_val - timedelta(days=d_val.weekday())
+                        break
+                    except ValueError:
+                        continue
+
         if not day_nodes:
+            if week.week_start is not None or tree.css_first(".ktt-week") is not None:
+                logger.info("Parsed 0 days for group %s (empty week)", active_group)
+                return week
             raise ParseError("No schedule days found")
 
         # Map start hour to lesson number (approximate logic based on KRE bells)

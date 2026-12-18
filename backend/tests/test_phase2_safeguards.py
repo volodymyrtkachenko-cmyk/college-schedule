@@ -171,6 +171,7 @@ async def test_import_only_denominator_does_not_mutate_schedule_or_delete_numera
     monkeypatch.setattr(importer_orchestrator, "matches_published_schedule", AsyncMock(return_value=False))
 
     from app.services.settings import settings_service
+    await settings_service.set(db, "semester_start", "2026-09-01")
     await settings_service.set(db, "import_auto_publish", "true")
 
     # Виконуємо імпорт
@@ -200,6 +201,7 @@ async def test_anomaly_draft_requires_force_to_publish(ctx, monkeypatch):
     db, ids = ctx
 
     from app.services.settings import settings_service
+    await settings_service.set(db, "semester_start", "2026-09-01")
     await settings_service.set(db, "import_auto_publish", "true")
 
     # 60 замін/перестановок публікуються автоматично без обмеження на кількість
@@ -244,7 +246,7 @@ async def test_anomaly_draft_requires_force_to_publish(ctx, monkeypatch):
     assert result["meta"]["auto_published"] is True
     assert result["meta"]["is_anomaly"] is False
 
-    # Якщо чернетка все ж позначена як is_anomaly=True, ручна публікація без force=True має викликати HTTP 400
+    # Legacy anomaly import draft also publishes directly without requiring force=True
     draft_obj = ScheduleDraft(
         name="Аномальний імпорт",
         draft_type="import",
@@ -264,24 +266,12 @@ async def test_anomaly_draft_requires_force_to_publish(ctx, monkeypatch):
     await db.commit()
     await db.refresh(draft_obj)
 
-    with pytest.raises(HTTPException) as exc_info:
-        await drafts.publish_draft(
-            draft_obj.id,
-            expected_revision=draft_obj.revision,
-            db=db,
-            current_user=SimpleNamespace(id=ids["admin_user_id"], role="admin"),
-            force=False,
-        )
-    assert exc_info.value.status_code == 400
-    assert exc_info.value.detail["code"] == "anomaly_detected"
-
-    # З force=True публікація дозволена
     pub_result = await drafts.publish_draft(
         draft_obj.id,
         expected_revision=draft_obj.revision,
         db=db,
         current_user=SimpleNamespace(id=ids["admin_user_id"], role="admin"),
-        force=True,
+        force=False,
     )
     assert pub_result["status"] == "published"
 

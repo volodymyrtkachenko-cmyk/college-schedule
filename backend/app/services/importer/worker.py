@@ -182,12 +182,15 @@ async def schedule_auto_import_loop() -> None:
                 logger.info("Auto-import: executing scheduled check from college site...")
                 result = await execute_import_logic(db=db, weeks=2, actor_id=None)
                 meta = result.get("meta", {})
+                groups_failed = result.get("groups_failed", 0)
                 if meta.get("unchanged"):
-                    logger.info("Auto-import: schedule on college site is unchanged.")
+                    logger.info("Auto-import: schedule on college site is unchanged (groups_failed=%s).", groups_failed)
                 elif meta.get("auto_published"):
-                    logger.info("Auto-import: changes auto-published successfully.")
-                elif meta.get("is_anomaly"):
-                    logger.warning("Auto-import: anomaly detected, left as draft for admin review.")
+                    logger.info(
+                        "Auto-import: changes published successfully (publication_id=%s, groups_failed=%s).",
+                        meta.get("publication_id"),
+                        groups_failed,
+                    )
 
                 await prune_stale_data(db)
 
@@ -213,7 +216,7 @@ async def schedule_auto_import_loop() -> None:
                             "checked_at": now_local().isoformat(),
                             "source": "Авто",
                             "status": "error",
-                            "error_message": err_msg[:120],
+                            "error_message": err_msg[:300],
                             "changes_count": 0,
                         }),
                     )

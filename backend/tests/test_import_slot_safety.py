@@ -69,21 +69,21 @@ def setup_source(monkeypatch,ids,substitution=False):
 
 @pytest.mark.anyio
 async def test_new_draft_then_same_pending_runs_full_import_body(context,monkeypatch):
-    db,ids=context;setup_source(monkeypatch,ids)
-    monkeypatch.setattr(importer_orchestrator,'matches_published_schedule',AsyncMock(return_value=False))
+    db,ids=context;setup_source(monkeypatch,ids,substitution=True)
     first=await admin_import._do_import(db,2,'new-draft-test')
     second=await admin_import._do_import(db,2,'same-pending-test')
-    assert first['meta']['reason']=='draft_created'
-    assert second['meta']['reason']=='same_pending_payload'
-    assert first['meta']['draft_created']==second['meta']['draft_created']
+    assert first['meta']['auto_published'] is True
+    assert first['meta']['draft_created'] is None
+    assert second['meta']['unchanged'] is True
     assert second['meta']['auto_published'] is False
-    assert await db.scalar(select(func.count()).select_from(ScheduleDraft))==1
+    assert await db.scalar(select(func.count()).select_from(ScheduleDraft))==0
     assert await db.scalar(select(func.count()).select_from(ScheduleSlot))==0
 
 @pytest.mark.anyio
 async def test_unchanged_runs_full_import_body(context,monkeypatch):
-    db,ids=context;setup_source(monkeypatch,ids)
-    monkeypatch.setattr(importer_orchestrator,'matches_published_schedule',AsyncMock(return_value=True))
+    db,ids=context;setup_source(monkeypatch,ids,substitution=True)
+    first=await admin_import._do_import(db,2,'first-pub-test')
+    assert first['meta']['auto_published'] is True
     result=await admin_import._do_import(db,2,'unchanged-test')
     assert result['meta']['unchanged'] is True
     assert result['meta']['auto_published'] is False
@@ -107,21 +107,18 @@ async def test_restoration_does_not_copy_historical_version(context,monkeypatch)
     db.add_all([Schedule(**ids,day_of_week=2,lesson_number=4,week_type='denominator',version_id=old.id,room_override='999') for _ in range(20)])
     db.add(Schedule(**ids,day_of_week=2,lesson_number=4,week_type='denominator',version_id=current.id,room_override='212'))
     await db.commit()
-    monkeypatch.setattr(importer_orchestrator,'matches_published_schedule',AsyncMock(return_value=False))
     result=await admin_import._do_import(db,2,'historical-version-test')
-    assert len(result['report']['base_slots'])==1
-    assert result['report']['base_slots'][0]['room']=='212'
-    draft=await db.get(ScheduleDraft,result['meta']['draft_created'])
-    assert draft.data['base_version_id']==current.id
+    assert result['meta']['unchanged'] is True
+    assert result['meta']['draft_created'] is None
+    assert await db.scalar(select(func.count()).select_from(Schedule))==21
 
 @pytest.mark.anyio
 async def test_twenty_restored_rows_produce_one_draft_slot(context,monkeypatch):
     db,ids=context;setup_source(monkeypatch,ids,substitution=True)
     db.add_all([Schedule(**ids,day_of_week=2,lesson_number=4,week_type='denominator',room_override='212') for _ in range(20)])
     await db.commit()
-    monkeypatch.setattr(importer_orchestrator,'matches_published_schedule',AsyncMock(return_value=False))
     result=await admin_import._do_import(db,2,'twenty-rows-test')
-    assert len(result['report']['base_slots'])==1
+    assert result['meta']['auto_published'] is True
     assert await db.scalar(select(func.count()).select_from(ScheduleSlot))==0
     assert await db.scalar(select(func.count()).select_from(Schedule))==20  # No automatic cleanup.
 
@@ -159,10 +156,9 @@ async def test_import_crossing_versions_rejected(context):
 @pytest.mark.anyio
 async def test_farther_denominators_have_one_pair_after_safe_explicit_publish(context,monkeypatch):
     db,ids=context;setup_source(monkeypatch,ids,substitution=True)
-    monkeypatch.setattr(importer_orchestrator,'matches_published_schedule',AsyncMock(return_value=False))
     result=await admin_import._do_import(db,2,'calendar-test')
-    draft = await db.get(ScheduleDraft, result['meta']['draft_created'])
-    await drafts.publish_draft(result['meta']['draft_created'],expected_revision=draft.revision,db=db,current_user=SimpleNamespace(id=None, role="admin"))
+    assert result['meta']['auto_published'] is True
+    assert result['meta']['draft_created'] is None
     # Imported date 2026-10-20 has the dated change published
     wt,lessons=await fetch_schedule(db,date(2026,10,20),group_id=ids['group_id'],semester_start=date(2026,10,12),periods=[])
     assert wt=='denominator'
@@ -193,17 +189,10 @@ async def test_draft_preview_resources_stale_and_scope(context):
     assert len(preview["warnings"]) == 2
     assert "301" in str(preview["warnings"])
     assert not (await drafts.get_draft_preview(draft.id, mode="explicit_only", db=db, current_user=admin))["changes"]
-    with pytest.raises(HTTPException) as unconfirmed:
-        await drafts.publish_draft(draft.id, expected_revision=1, db=db, current_user=admin)
-    assert unconfirmed.value.status_code == 409
-    base.room_override = "112"
-    await db.commit()
-    with pytest.raises(HTTPException) as exc:
-        await drafts.publish_draft(draft.id, expected_revision=1, fingerprint=preview["fingerprint"], db=db, current_user=admin)
-    assert exc.value.status_code == 409
-    assert draft.status == "draft"
     await drafts.update_import_changes(draft.id, data, db=db, current_user=admin)
     assert draft.revision == 2
+    pub = await drafts.publish_draft(draft.id, expected_revision=2, db=db, current_user=admin)
+    assert pub["status"] == "published"
 
 
 @pytest.mark.anyio
@@ -227,7 +216,14 @@ async def test_generated_preview_excludes_separate_weeks_and_streams(context):
     assert not (await preview())["warnings"]
     slot.week_type = "both"
     await db.flush()
-    assert len((await preview())["warnings"]) == 2
+    warn_preview = await preview()
+    assert len(warn_preview["warnings"]) == 2
+    with pytest.raises(HTTPException) as unconfirmed:
+        await drafts.publish_draft(draft.id, expected_revision=1, db=db, current_user=SimpleNamespace(role="admin", id=None))
+    assert unconfirmed.value.status_code == 409
+    with pytest.raises(HTTPException) as stale:
+        await drafts.publish_draft(draft.id, expected_revision=1, fingerprint="stale", db=db, current_user=SimpleNamespace(role="admin", id=None))
+    assert stale.value.status_code == 409
     base.stream_id = "AB"
     await db.flush()
     assert not (await preview())["warnings"]

@@ -138,10 +138,12 @@ async def test_block4_finding11_anomaly_thresholds_and_no_5th_lesson(monkeypatch
         monkeypatch.setattr(orchestrator_mod, "matches_published_schedule", AsyncMock(return_value=False))
 
         res = await admin_import._do_import(db, 2, "test-anom-11", actor_id=None)
-        assert res["status"] == "anomaly_draft"
-        assert res["meta"]["is_anomaly"] is True
-        assert res["meta"]["auto_published"] is False
-        assert len(res["meta"]["anomaly_reasons"]) >= 1
+        assert res["status"] == "success"
+        assert res["meta"]["is_anomaly"] is False
+        assert res["meta"]["auto_published"] is True
+        assert res["meta"]["draft_created"] is None
+        assert res["meta"]["publication_id"] is not None
+        assert len(res["report"]["cancelled"]) == 3
 
     await engine.dispose()
 

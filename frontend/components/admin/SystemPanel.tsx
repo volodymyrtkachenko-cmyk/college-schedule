@@ -16,7 +16,7 @@ type Edit = {
 };
 const date = new Intl.DateTimeFormat("uk-UA", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Kyiv" });
 const stamp = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? date.format(new Date(value)) : "Немає даних";
-const status: Record<string, string> = { unchanged: "Без змін", published: "Опубліковано", draft: "Чернетка", anomaly: "Потрібна перевірка", error: "Помилка" };
+const status: Record<string, string> = { running: "Синхронізація...", unchanged: "Без змін", published: "Опубліковано", draft: "Чернетка", anomaly: "Потрібна перевірка", error: "Помилка" };
 const button = "min-h-11 rounded-xl bg-sys-bg px-3 font-semibold text-sys-accent disabled:opacity-50";
 const panel = "rounded-2xl border border-sys-border bg-sys-card p-4";
 

@@ -90,3 +90,46 @@ def test_normalizer_matches_star_and_truncated_teacher():
     assert n.normalize_teacher("Миргородський Д.") == 7
     assert n.normalize_teacher("Шевченко В.") is None  # ambiguous prefix
     assert clean_name("Інформатика*") == "Інформатика"
+
+
+def test_kre_parser_sets_active_group_and_week_start_from_href():
+    html = """
+    <div class="ktt-week__parity">Чисельник</div>
+    <div class="ktt-groups">
+      <a href="https://kre.dp.ua/rozklad-zanyat?group=82&week=2026-12-23" aria-current="true">82</a>
+    </div>
+    <div class="ktt-day" data-day="2026-12-21"><ol></ol></div>
+    """
+    parsed = KREParser().parse(html)
+    assert parsed.active_group == "82"
+    assert parsed.week_start == date(2026, 12, 21)
+    assert parsed.week_type == "numerator"
+
+
+def test_kre_parser_falls_back_to_data_day_for_week_start():
+    html = """
+    <div class="ktt-week__parity">Знаменник</div>
+    <div class="ktt-groups"><a aria-current="true">75</a></div>
+    <div class="ktt-day" data-day="2026-12-16"><ol></ol></div>
+    """
+    parsed = KREParser().parse(html)
+    assert parsed.active_group == "75"
+    assert parsed.week_start == date(2026, 12, 14)
+
+
+def test_kre_parser_allows_valid_empty_week_with_zero_days():
+    html = """
+    <div class="ktt-week"><span class="ktt-week__parity">Чисельник</span></div>
+    <div class="ktt-groups">
+      <a href="https://kre.dp.ua/rozklad-zanyat?group=82&week=2026-12-21" aria-current="true">82</a>
+    </div>
+    """
+    parsed = KREParser().parse(html)
+    assert parsed.lessons == []
+    assert parsed.active_group == "82"
+    assert parsed.week_start == date(2026, 12, 21)
+
+
+def test_kre_parser_rejects_broken_html_without_groups():
+    with pytest.raises(ParseError):
+        KREParser().parse("<html><body>broken</body></html>")

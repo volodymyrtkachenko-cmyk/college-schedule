@@ -34,14 +34,20 @@ class EntityNormalizer:
         for row in alias_rows:
             self.aliases.setdefault(row.entity_type, {})[name_key(row.parsed_name)] = row.actual_id
 
-        # Load Actual entities
-        subjects_rows = await self.db.scalars(select(Subject).where(Subject.is_active.is_(True)))
+        # Load all entities (inactive first so active entities win on name_key collisions)
+        subjects_rows = await self.db.scalars(
+            select(Subject).order_by(Subject.is_active.asc(), Subject.id.asc())
+        )
         self.subjects = {name_key(s.name): s.id for s in subjects_rows}
 
-        teachers_rows = await self.db.scalars(select(Teacher).where(Teacher.is_active.is_(True)))
+        teachers_rows = await self.db.scalars(
+            select(Teacher).order_by(Teacher.is_active.asc(), Teacher.id.asc())
+        )
         self.teachers = {name_key(t.name): t.id for t in teachers_rows}
 
-        groups_rows = await self.db.scalars(select(Group).where(Group.is_active.is_(True)))
+        groups_rows = await self.db.scalars(
+            select(Group).order_by(Group.is_active.asc(), Group.id.asc())
+        )
         self.groups = {name_key(g.name): g.id for g in groups_rows}
 
     def _lookup(self, entity_type: str, table: dict, parsed_name: str) -> int | None:

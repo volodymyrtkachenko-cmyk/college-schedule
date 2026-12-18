@@ -5,7 +5,7 @@ from sqlalchemy.orm import joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Schedule, Subject, Teacher, Group
 from app.services.importer.parsers.kre_parser import ParsedWeek
-from app.services.importer.normalizer import EntityNormalizer, clean_name
+from app.services.importer.normalizer import EntityNormalizer, clean_name, name_key
 
 MAX_GROUP_NAME_LEN = 100
 MAX_SUBJECT_NAME_LEN = 255
@@ -46,16 +46,18 @@ class ScheduleDiffer:
         for lesson in parsed_week.lessons:
             if lesson.group_name:
                 cleaned_group = clean_name(lesson.group_name)[:MAX_GROUP_NAME_LEN]
-                if cleaned_group and not self.normalizer.normalize_group(cleaned_group) and cleaned_group not in seen_new_groups:
-                    seen_new_groups.add(cleaned_group)
+                g_key = name_key(cleaned_group) if cleaned_group else ""
+                if cleaned_group and not self.normalizer.normalize_group(cleaned_group) and g_key not in seen_new_groups:
+                    seen_new_groups.add(g_key)
                     new_group = Group(name=cleaned_group, is_active=True)
                     self.db.add(new_group)
                     pending_groups.append((lesson.group_name, cleaned_group, new_group))
 
             if lesson.subject_name:
                 cleaned_subj = clean_name(lesson.subject_name)[:MAX_SUBJECT_NAME_LEN]
-                if cleaned_subj and not self.normalizer.normalize_subject(cleaned_subj) and cleaned_subj not in seen_new_subjects:
-                    seen_new_subjects.add(cleaned_subj)
+                s_key = name_key(cleaned_subj) if cleaned_subj else ""
+                if cleaned_subj and not self.normalizer.normalize_subject(cleaned_subj) and s_key not in seen_new_subjects:
+                    seen_new_subjects.add(s_key)
                     new_subj = Subject(name=cleaned_subj, is_active=True)
                     self.db.add(new_subj)
                     pending_subjects.append((lesson.subject_name, cleaned_subj, new_subj))
@@ -63,8 +65,9 @@ class ScheduleDiffer:
             if lesson.teacher_name:
                 for t in lesson.teacher_name.split("/"):
                     t_name = clean_name(t)[:MAX_TEACHER_NAME_LEN]
-                    if t_name and not self.normalizer.normalize_teacher(t_name) and t_name not in seen_new_teachers:
-                        seen_new_teachers.add(t_name)
+                    t_key = name_key(t_name) if t_name else ""
+                    if t_name and not self.normalizer.normalize_teacher(t_name) and t_key not in seen_new_teachers:
+                        seen_new_teachers.add(t_key)
                         new_teacher = Teacher(name=t_name, is_active=True)
                         self.db.add(new_teacher)
                         pending_teachers.append((t.strip(), t_name, new_teacher))

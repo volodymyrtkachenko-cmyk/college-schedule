@@ -88,7 +88,7 @@ export function PublicationChangesModal({
     let sw = 0;
     let canc = 0;
     for (const ch of changesList) {
-      if (ch.kind === "cancellation") {
+      if (ch.kind === "cancelled" || ch.kind === "cancellation") {
         canc += 1;
       } else if (
         ch.is_swap ||
@@ -254,7 +254,7 @@ export function PublicationChangesModal({
                       ch.is_swap ||
                       ch.change_type === "swap" ||
                       (ch.after && ch.after.includes("Перестановка"));
-                    const isCancellation = ch.kind === "cancellation";
+                    const isCancellation = ch.kind === "cancelled" || ch.kind === "cancellation";
 
                     return (
                       <tr key={idx} className="hover:bg-slate-500/5 dark:hover:bg-white/[0.02]">

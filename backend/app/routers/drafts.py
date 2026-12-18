@@ -642,47 +642,31 @@ async def publish_draft(
     if not isinstance(mode_str, str):
         mode_str = "all"
 
-    latest = await review(db, draft, target_version_id, mode_str)
-    if (fingerprint or latest["warnings"]) and fingerprint != latest["fingerprint"]:
-        raise HTTPException(409, "Розклад змінився або є накладки. Перевірте попередній перегляд ще раз.")
+    if draft.draft_type != "import":
+        latest = await review(db, draft, target_version_id, mode_str)
+        if (fingerprint or latest["warnings"]) and fingerprint != latest["fingerprint"]:
+            raise HTTPException(409, "Розклад змінився або є накладки. Перевірте попередній перегляд ще раз.")
 
     # 1. SPECIAL PATH: IMPORT DRAFTS NEVER TOUCH PERMANENT SCHEDULE (Schedule table)
     if draft.draft_type == "import":
-        # Check anomaly guard: an anomaly draft cannot be published in 'all' mode without force=True
-        is_anomaly = (draft.data or {}).get("is_anomaly", False)
-        if is_anomaly and not force_bool and mode_str == "all":
-            reasons = (draft.data or {}).get("anomaly_reasons", [])
-            detail_msg = (
-                f"Чернетку позначено як аномальну: {'; '.join(reasons)}. "
-                "Публікацію зупинено. Для примусової повної публікації додайте force=true або виберіть публікацію тільки замін."
-                if reasons else "Аномальна чернетка імпорту. Для публікації потрібне підтвердження (force=true)."
-            )
-            raise HTTPException(
-                status_code=400,
-                detail={"code": "anomaly_detected", "msg": detail_msg, "reasons": reasons}
-            )
-
-        anchored_import = "base_version_id" in (draft.data or {})
-        if anchored_import:
-            anchor = draft.data["base_version_id"]
-            if target_version_id is not None and target_version_id != anchor:
-                raise HTTPException(409, detail={"code": "import_target_version_mismatch", "msg": "Цільова версія не відповідає джерелу імпорту."})
-            current_anchor = await version_for_import(db, (draft.data.get("import_scope") or {}).get("dates", []), today_local())
-            if current_anchor != anchor:
-                raise HTTPException(409, detail={"code": "import_version_changed", "msg": "Версії змінилися після імпорту. Повторіть імпорт."})
-            target_version_id = anchor
-            if anchor is not None and await db.get(ScheduleVersion, anchor) is None:
-                raise HTTPException(404, "Версію джерела не знайдено")
-        elif target_version_id is None:
-            today = today_local()
-            target_version = await db.scalar(
-                select(ScheduleVersion).where(
-                    ScheduleVersion.valid_from <= today,
-                    ScheduleVersion.valid_until >= today,
-                    ScheduleVersion.is_active.is_(True)
-                ).order_by(ScheduleVersion.valid_from.desc()).limit(1)
-            )
-            target_version_id = target_version.id if target_version else None
+        if target_version_id is not None:
+            version = await db.get(ScheduleVersion, target_version_id)
+            if not version:
+                raise HTTPException(status_code=404, detail="Вказану цільову версію розкладу не знайдено.")
+        else:
+            anchor = (draft.data or {}).get("base_version_id")
+            if anchor is not None and await db.get(ScheduleVersion, anchor) is not None:
+                target_version_id = anchor
+            else:
+                today = today_local()
+                target_version = await db.scalar(
+                    select(ScheduleVersion).where(
+                        ScheduleVersion.valid_from <= today,
+                        ScheduleVersion.valid_until >= today,
+                        ScheduleVersion.is_active.is_(True)
+                    ).order_by(ScheduleVersion.valid_from.desc()).limit(1)
+                )
+                target_version_id = target_version.id if target_version else None
 
         # Archive other pending import drafts
         await db.execute(update(ScheduleDraft).where(ScheduleDraft.status == "published").values(status="archived"))
@@ -752,7 +736,7 @@ async def publish_draft(
         db.add(publication)
         await db.flush()
 
-        # Retire older active changes in scope
+        # Retire older active changes in scope (unconditional mirror)
         if scope_dates and scope_group_ids:
             await db.execute(
                 update(ImportedScheduleChange)
@@ -760,52 +744,32 @@ async def publish_draft(
                     ImportedScheduleChange.is_published.is_(True),
                     ImportedScheduleChange.date.in_(scope_dates),
                     ImportedScheduleChange.group_id.in_(scope_group_ids),
-                    ImportedScheduleChange.manually_edited.is_(False),
                 )
                 .values(is_published=False)
+            )
+            await db.execute(
+                delete(ScheduleOverride).where(
+                    ScheduleOverride.date.in_(scope_dates),
+                    ScheduleOverride.group_id.in_(scope_group_ids),
+                )
             )
 
         # Pre-fetch maps for snapshot summaries
         all_subjs = {s.id: s.name for s in (await db.scalars(select(Subject))).all()}
         all_teachers = {t.id: t.name for t in (await db.scalars(select(Teacher))).all()}
-        semester_start = await settings_service.get_semester_start(db)
 
-        manual_cells: set[tuple[int, date, int | None]] = set()
-        override_cells: set[tuple[int, date, int | None]] = set()
         max_versions: dict[tuple[int, date, int | None], int] = {}
-        changed_dates = scope_dates | {date.fromisoformat(r["date"]) for r in [*substitutions, *cancelled_lessons]}
-        changed_groups = scope_group_ids | {r["group_id"] for r in [*substitutions, *cancelled_lessons]}
+        changed_dates = scope_dates | {
+            datetime.strptime(r["date"], "%Y-%m-%d").date() if isinstance(r["date"], str) else r["date"]
+            for r in [*substitutions, *cancelled_lessons]
+            if r.get("date")
+        }
+        changed_groups = scope_group_ids | {
+            int(r["group_id"])
+            for r in [*substitutions, *cancelled_lessons]
+            if r.get("group_id") is not None
+        }
         if changed_dates and changed_groups:
-            manual_rows = (
-                await db.execute(
-                    select(
-                        ImportedScheduleChange.group_id,
-                        ImportedScheduleChange.date,
-                        ImportedScheduleChange.lesson_number,
-                    ).where(
-                        ImportedScheduleChange.date.in_(changed_dates),
-                        ImportedScheduleChange.group_id.in_(changed_groups),
-                        ImportedScheduleChange.is_published.is_(True),
-                        ImportedScheduleChange.manually_edited.is_(True),
-                    )
-                )
-            ).all()
-            manual_cells = {(r[0], r[1], r[2]) for r in manual_rows}
-
-            override_rows = (
-                await db.execute(
-                    select(
-                        ScheduleOverride.group_id,
-                        ScheduleOverride.date,
-                        ScheduleOverride.lesson_number,
-                    ).where(
-                        ScheduleOverride.date.in_(changed_dates),
-                        ScheduleOverride.group_id.in_(changed_groups),
-                    )
-                )
-            ).all()
-            override_cells = {(r[0], r[1], r[2]) for r in override_rows}
-
             ver_rows = (
                 await db.execute(
                     select(
@@ -832,8 +796,6 @@ async def publish_draft(
             d_str = sub["date"]
             d_obj = datetime.strptime(d_str, "%Y-%m-%d").date() if isinstance(d_str, str) else d_str
             cell_key = (sub["group_id"], d_obj, sub["lesson_number"])
-            if cell_key in manual_cells or cell_key in override_cells:
-                continue
 
             next_ver = max_versions.get(cell_key, 0) + 1
             max_versions[cell_key] = next_ver
@@ -886,8 +848,6 @@ async def publish_draft(
             d_str = canc["date"]
             d_obj = datetime.strptime(d_str, "%Y-%m-%d").date() if isinstance(d_str, str) else d_str
             cell_key = (canc["group_id"], d_obj, canc["lesson_number"])
-            if cell_key in manual_cells or cell_key in override_cells:
-                continue
 
             next_ver = max_versions.get(cell_key, 0) + 1
             max_versions[cell_key] = next_ver

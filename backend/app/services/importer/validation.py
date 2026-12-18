@@ -24,26 +24,10 @@ ANOMALY_TOTAL_THRESHOLD_DEFAULT = 0.20
 
 
 async def get_import_settings(db: AsyncSession) -> dict:
-    auto_pub_val = await settings_service.get(db, "import_auto_publish", default="true")
-    auto_publish = auto_pub_val.strip().lower() == "true" if auto_pub_val else True
-    group_thresh = float(
-        await settings_service.get(
-            db,
-            "import_anomaly_group_threshold",
-            default=str(ANOMALY_GROUP_THRESHOLD_DEFAULT),
-        )
-    )
-    total_thresh = float(
-        await settings_service.get(
-            db,
-            "import_anomaly_total_threshold",
-            default=str(ANOMALY_TOTAL_THRESHOLD_DEFAULT),
-        )
-    )
     return {
-        "auto_publish": auto_publish,
-        "anomaly_group_threshold": group_thresh,
-        "anomaly_total_threshold": total_thresh,
+        "auto_publish": True,
+        "anomaly_group_threshold": 1.0,
+        "anomaly_total_threshold": 1.0,
     }
 
 

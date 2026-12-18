@@ -39,8 +39,6 @@ const ImportPanel = dynamic(() => import("../../components/admin/ImportPanel").t
 import { ApiError } from "../../lib/api";
 import { useToast } from "../../components/ToastProvider";
 import { PageHeader } from "../../components/admin/PageHeader";
-import { PublicationChangesModal } from "../../components/admin/PublicationChangesModal";
-import { invalidateScheduleCache } from "../../lib/hooks";
 const SystemPanel = dynamic(() => import("../../components/admin/SystemPanel"), { ssr: false });
 const TeacherPinAdminCard = dynamic(
   () => import("../../components/admin/TeacherPinAdminCard").then((m) => m.TeacherPinAdminCard),
@@ -50,7 +48,6 @@ const ClassroomDiagnosticsPanel = dynamic(
   () => import("../../components/admin/ClassroomDiagnosticsPanel").then((m) => m.ClassroomDiagnosticsPanel),
   { ssr: false },
 );
-import { formatPlural } from "../../lib/format";
 
 const resources = Object.keys(referenceLabels) as ReferenceResource[];
 
@@ -116,67 +113,12 @@ function AdminContent() {
   const [itemToDelete, setItemToDelete] = useState<ReferenceRecord | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
 
-  // Auto-import notification banner state
-  const [importNotification, setImportNotification] = useState<
-    import("../../lib/api").ImportStatusResponse["active_notification"]
-  >(null);
-  const [selectedNotifPubId, setSelectedNotifPubId] = useState<number | null>(null);
-  const [revertingNotif, setRevertingNotif] = useState(false);
-
   const [rosterGroup, setRosterGroup] = useState<{ id: number; name: string } | null>(null);
 
   const parsedLines = bulkText
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean);
-
-  useEffect(() => {
-    if (authLoading || user?.role !== "admin") return;
-    let cancelled = false;
-    api.importer
-      .getStatus()
-      .then((st) => {
-        if (!cancelled && st?.active_notification) {
-          setImportNotification(st.active_notification);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [authLoading, user]);
-
-  const handleDismissNotification = async () => {
-    try {
-      await api.importer.dismissNotification();
-    } catch {
-      // ignore
-    } finally {
-      setImportNotification(null);
-    }
-  };
-
-  const handleRevertNotification = async () => {
-    if (!importNotification) return;
-    if (
-      !window.confirm(
-        `Ви дійсно хочете відкотити автопублікацію #${importNotification.publication_id}? Розклад повернеться до попереднього стану.`
-      )
-    ) {
-      return;
-    }
-    setRevertingNotif(true);
-    try {
-      await api.publications.revert(importNotification.publication_id);
-      invalidateScheduleCache();
-      setToast("Автопублікацію успішно скасовано.", "success");
-      setImportNotification(null);
-    } catch (e: any) {
-      setToast(e instanceof Error ? e.message : "Помилка відкату публікації", "error");
-    } finally {
-      setRevertingNotif(false);
-    }
-  };
 
   useEffect(() => {
     if (authLoading || !user || !canAccessAdmin(user)) return;
@@ -388,100 +330,6 @@ function AdminContent() {
       
       <div className="flex-1 overflow-y-auto overflow-x-auto pb-safe relative bg-transparent">
         <div className={`mx-auto space-y-5 px-4 py-4 sm:px-6 sm:py-6 ${currentTab === "schedule" || currentTab === "permanent-schedule" ? "max-w-[1700px] w-full" : "max-w-[1440px] w-full"}`}>
-
-        {/* Auto-import notification banner */}
-        {importNotification && (
-          <div
-            role="alert"
-            className={`rounded-2xl p-4 sm:p-5 border transition-colors shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4 ${
-              importNotification.urgent
-                ? "bg-gradient-to-r from-amber-500/15 via-rose-500/10 to-amber-500/5 border-amber-500/40 text-sys-text-primary shadow-amber-950/20"
-                : "bg-gradient-to-r from-sys-accent/15 via-sky-500/10 to-sys-accent/5 border-sys-accent/30 text-sys-text-primary shadow-cyan-950/15"
-            }`}
-          >
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-xl font-bold ${
-                  importNotification.urgent
-                    ? "bg-amber-500/20 border border-amber-500/40 text-amber-600 dark:text-amber-300 animate-bounce"
-                    : "bg-sys-accent/15 border border-sys-accent/35 text-sys-accent"
-                }`}
-              >
-                {importNotification.urgent ? "⚡" : "🤖"}
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm sm:text-base font-bold tracking-tight text-sys-text-primary">
-                    Автоімпорт: застосовано {formatPlural(importNotification.changes_count, "зміну", "зміни", "змін")}
-                  </h3>
-                  {typeof importNotification.replacements_count === "number" && (
-                    <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
-                      {formatPlural(importNotification.replacements_count, "заміна", "заміни", "замін")}
-                    </span>
-                  )}
-                  {typeof importNotification.swaps_count === "number" && (
-                    <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
-                      {formatPlural(importNotification.swaps_count, "перестановка", "перестановки", "перестановок")}
-                    </span>
-                  )}
-                  {importNotification.urgent && (
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40 uppercase tracking-wide">
-                      Терміново: розклад на сьогодні / завтра
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-sys-text-secondary mt-1 leading-relaxed">
-                  Оновлено разові заміни та перестановки пар у той же день. Постійний шаблон розкладу не змінено.
-                  {importNotification.dates && importNotification.dates.length > 0 && (
-                    <>
-                      {" "}Дати змін:{" "}
-                      <span className="font-mono font-medium text-sys-text-primary">
-                        {importNotification.dates.join(", ")}
-                      </span>
-                      .
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 self-end md:self-center shrink-0 w-full sm:w-auto justify-end">
-              <button
-                type="button"
-                onClick={() => setSelectedNotifPubId(importNotification.publication_id)}
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-sys-border bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-sys-text-primary transition-colors active:scale-95 shrink-0"
-              >
-                Показати зміни
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleRevertNotification()}
-                disabled={revertingNotif}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition-colors active:scale-95 disabled:opacity-50 shrink-0"
-              >
-                {revertingNotif ? "Відкат..." : "Відкотити"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDismissNotification()}
-                className="px-2.5 py-2 rounded-xl text-xs font-medium text-sys-text-muted hover:text-sys-text-primary hover:bg-slate-100 dark:hover:bg-white/5 transition-colors shrink-0"
-                title="Приховати сповіщення"
-              >
-                Зрозуміло ✕
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Changes Modal for Notification */}
-        <PublicationChangesModal
-          publicationId={selectedNotifPubId}
-          onClose={() => setSelectedNotifPubId(null)}
-          onReverted={() => {
-            setImportNotification(null);
-            invalidateScheduleCache();
-          }}
-        />
 
         <div
           key={currentTab}

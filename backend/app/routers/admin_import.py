@@ -3,7 +3,7 @@
 import hmac
 import logging
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -26,6 +26,7 @@ from app.services.importer.orchestrator import (
     dismiss_import_notification,
     execute_import_logic,
     get_import_status_summary,
+    start_background_import,
     update_import_settings_values,
 )
 from app.services.importer.parsers.kre_parser import KREParser
@@ -79,11 +80,16 @@ __all__ = [
 @router.post("/import")
 async def trigger_import(
     request: Request,
-    weeks: int = Query(1, ge=1, le=4, description="Number of weeks to fetch"),
+    response: Response,
+    weeks: int = Query(2, ge=1, le=4, description="Number of weeks to fetch"),
+    background: bool = Query(False, description="Run import asynchronously to avoid router timeouts"),
     db: AsyncSession = Depends(get_db),
     user=Depends(require_roles("admin")),
 ):
-    logger.info("Manual import accepted: actor=%s weeks=%s", user.id, weeks)
+    logger.info("Manual import accepted: actor=%s weeks=%s background=%s", user.id, weeks, background)
+    if background:
+        response.status_code = 202
+        return await start_background_import(db, weeks, actor_id=user.id)
     return await execute_import_logic(db, weeks, actor_id=user.id)
 
 

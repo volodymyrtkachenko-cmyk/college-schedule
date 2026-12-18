@@ -403,14 +403,21 @@ export interface ImportCancellation {
 
 export interface ImporterResponse {
   status: string;
-  groups_processed: number;
-  report: ImporterReport;
+  run_id?: string;
+  already_running?: boolean;
+  groups_processed?: number;
+  groups_ok?: number;
+  groups_failed?: number;
+  report?: ImporterReport;
   meta?: {
+    running?: boolean;
+    run_id?: string;
     draft_created?: number | null;
     unchanged?: boolean;
     reason?: string;
     auto_published?: boolean;
     published_id?: number | null;
+    publication_id?: number | null;
     anomaly_detected?: boolean;
     is_anomaly?: boolean;
     anomaly_reasons?: string[];
@@ -626,10 +633,16 @@ export interface ImportStatusResponse {
     is_reverted: boolean;
   } | null;
   last_check?: {
+    run_id?: string | null;
+    started_at?: string | null;
     checked_at: string;
     source: string;
-    status: "published" | "unchanged" | "anomaly" | "draft" | "error";
+    status: "running" | "published" | "unchanged" | "anomaly" | "draft" | "error";
     changes_count: number;
+    substitutions_count?: number;
+    cancelled_count?: number;
+    groups_ok?: number;
+    groups_failed?: number;
     publication_id?: number | null;
     error_message?: string | null;
   } | null;
