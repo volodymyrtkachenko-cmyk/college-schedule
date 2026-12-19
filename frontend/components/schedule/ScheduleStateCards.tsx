@@ -1,5 +1,7 @@
 "use client";
 
+import type React from "react";
+
 import type { ReturnTarget } from "./useScheduleSelection";
 
 interface ScheduleLoadingSkeletonProps {
@@ -7,23 +9,28 @@ interface ScheduleLoadingSkeletonProps {
 }
 
 export function ScheduleLoadingSkeleton({ rows }: ScheduleLoadingSkeletonProps) {
+  // Повторює геометрію картки пари (колонка часу + назва/викладач), щоб після
+  // завантаження контент не «стрибав». Один відблиск на картку, без пульсації.
   return (
-    <div className="space-y-3" aria-busy="true" aria-label="Завантаження розкладу">
-      {Array.from({ length: rows }, (_, i) => i + 1).map((num) => (
+    <div className="space-y-3" role="status" aria-busy="true" aria-label="Завантаження розкладу">
+      {Array.from({ length: rows }, (_, i) => i).map((index) => (
         <div
-          key={num}
-          className="flex items-start gap-4 rounded-xl border border-sys-border/60 bg-sys-card/70 p-4 animate-pulse"
+          key={index}
+          style={{ "--skeleton-index": index } as React.CSSProperties}
+          className="skeleton-card flex items-start gap-3 sm:gap-5 rounded-2xl border border-sys-border/60 bg-sys-card/70 px-4 py-4"
         >
-          <div className="flex w-12 shrink-0 flex-col gap-1.5">
-            <div className="h-5 w-6 rounded bg-sys-elevated" />
-            <div className="h-3 w-10 rounded bg-sys-elevated/60" />
+          <div className="flex w-[3.7rem] sm:w-[5.5rem] shrink-0 flex-col gap-1.5 border-r border-sys-border/50 pr-2">
+            <div className="skeleton-bar h-5 w-11 sm:w-14" />
+            <div className="skeleton-bar h-3.5 w-9 sm:w-11" data-tone="soft" />
+            <div className="skeleton-bar mt-1 h-3 w-10" data-tone="soft" />
           </div>
-          <div className="flex flex-1 flex-col gap-2.5">
-            <div className="h-4 w-3/5 rounded bg-sys-elevated" />
-            <div className="h-3.5 w-2/5 rounded bg-sys-elevated/60" />
+          <div className="flex flex-1 flex-col gap-2.5 pt-0.5">
+            <div className="skeleton-bar h-4" style={{ width: `${62 - (index % 3) * 9}%` }} />
+            <div className="skeleton-bar h-3.5" data-tone="soft" style={{ width: `${38 + (index % 2) * 10}%` }} />
           </div>
         </div>
       ))}
+      <span className="sr-only">Завантажую розклад…</span>
     </div>
   );
 }

@@ -588,6 +588,7 @@ export function SchedulePageClient({
                       onReturnBack={sel.handleReturnBack}
                     />
                   ) : sel.view === "today" ? (
+                    <div className="content-reveal">
                     <DayPager
                       schedule={effectiveDay}
                       todayDate={sel.todayActualIso}
@@ -613,8 +614,9 @@ export function SchedulePageClient({
                       minDateIso={sel.minDateIso}
                       maxDateIso={sel.maxDateIso}
                     />
+                    </div>
                   ) : (
-                    <>
+                    <div className="content-reveal">
                       <div className="mb-3 flex items-center justify-between gap-2">
                         <h2 className="font-bold">{sel.weekRange}</h2>
                         {actions}
@@ -632,7 +634,7 @@ export function SchedulePageClient({
                         onSelectDay={sel.handleSelectDayFromWeek}
                         weekSlideDir={sel.weekSlideDir}
                       />
-                    </>
+                    </div>
                   )}
 
                   {!effectiveLoading &&
@@ -678,6 +680,7 @@ export function SchedulePageClient({
                   onReturnBack={sel.handleReturnBack}
                 />
               ) : (
+                <div className="content-reveal">
                 <DesktopScheduleView
                   sel={sel} actions={actions} mode={mode} isCurrentWeek={isCurrentWeek}
                   shouldReduceMotion={shouldReduceMotion} week={visibility.visible} effectiveDay={effectiveDay}
@@ -687,6 +690,7 @@ export function SchedulePageClient({
                   hasGroupTaskAccess={hasGroupTaskAccess} isLinked={isLinked} sidebarTaskGroups={sidebarTaskGroups}
                   formattedSyncTime={formattedSyncTime} allTasks={allTasks} setDesktopSidebarTab={setDesktopSidebarTab}
                 />
+                </div>
               )}
             </div>
           )}
