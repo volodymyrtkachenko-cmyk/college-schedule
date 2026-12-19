@@ -366,6 +366,24 @@ def precheck(
                     )
             if (
                 c.is_fixed
+                and c.strict_day
+                and not c.strict_lesson
+                and not getattr(c, "allow_multiple_per_day", False)
+            ):
+                req_week = getattr(c, "require_week", None)
+                per_week = (
+                    [c.pairs_per_2_weeks, 0] if req_week == "numerator"
+                    else [0, c.pairs_per_2_weeks] if req_week == "denominator"
+                    else [c.pairs_per_2_weeks // 2, (c.pairs_per_2_weeks + 1) // 2]
+                )
+                if max(per_week) > 1:
+                    problems.append(
+                        f"група [{name}]: curriculum {c.id} прив'язано лише до дня, але це "
+                        f"{max(per_week)} пари за тиждень в один день без дозволу «кілька пар на день» — "
+                        "увімкніть цей прапорець або закріпіть блок пар (12, 123…)"
+                    )
+            if (
+                c.is_fixed
                 and c.strict_day == 4
                 and c.strict_lesson
                 and "4" in str(c.strict_lesson)
@@ -394,6 +412,11 @@ def precheck(
     load: dict[int, int] = {}
     seen: dict[int, set[str]] = {}
     for c in curriculums:
+        # Виховна година стоїть у зарезервованому слоті (Чт, 4-та пара), який уже
+        # виключено з «вільних» слотів куратора нижче. Якщо рахувати її ще й у
+        # навантаженні, куратор отримує хибне «перевантаження на 1–2 пари».
+        if _is_curator_hour(c):
+            continue
         for t in filter(None, (c.teacher_id, c.second_teacher_id)):
             if c.is_stream and c.stream_id:
                 if c.stream_id in seen.setdefault(t, set()):
@@ -510,6 +533,103 @@ def _report_progress(
         pass
 
 
+EXPLAIN_TIME_SECONDS = 30.0
+
+_ASSUMPTION_ORDER = (
+    "locked", "fixed", "fixed_day", "week_pin", "teacher_unavailable", "curator_busy",
+    "thursday_reserved", "full_day_fixed4", "day_pattern", "one_per_day",
+    "same_subject_day", "group_balance", "subject_balance",
+)
+
+
+def _describe_assumption(key: tuple, by_id: dict, group_names: dict, teacher_names: dict) -> str:
+    """Людський опис групи жорстких обмежень, що потрапила в конфліктне ядро."""
+    kind, ref = key[0], key[1]
+
+    def curriculum_label(c_id) -> str:
+        c = by_id.get(c_id)
+        if c is None:
+            return f"навантаження #{c_id}"
+        subject = getattr(getattr(c, "subject", None), "name", None) or f"предмет #{c.subject_id}"
+        group = group_names.get(c.group_id, f"id={c.group_id}")
+        return f"«{subject}» групи {group} (навантаження #{c_id})"
+
+    def teacher_label(t_id) -> str:
+        name = teacher_names.get(t_id)
+        return f"«{name}»" if name else f"id={t_id}"
+
+    group = group_names.get(ref, f"id={ref}")
+    return {
+        "locked": lambda: f"закріплена вручну пара {curriculum_label(ref)}",
+        "fixed": lambda: f"закріплення дня/пари для {curriculum_label(ref)}",
+        "fixed_day": lambda: f"прив'язка до дня тижня для {curriculum_label(ref)}",
+        "week_pin": lambda: f"прив'язка до чисельника/знаменника для {curriculum_label(ref)}",
+        "teacher_unavailable": lambda: f"жорсткі недоступні слоти викладача {teacher_label(ref)}",
+        "curator_busy": lambda: f"куратор {teacher_label(ref)} зайнятий виховною годиною (Чт, 4-та пара)",
+        "thursday_reserved": lambda: f"резерв 4-ї пари четверга під виховну годину в групі {group}",
+        "full_day_fixed4": lambda: f"повний день (4 пари) у групі {group} через закріплену 4-ту пару",
+        "day_pattern": lambda: f"шаблон дня групи {group} (без вікон, 3–4 пари, старт з 1-ї або 2-ї)",
+        "one_per_day": lambda: f"не більше однієї пари предмета на день у групі {group}",
+        "same_subject_day": lambda: f"рядки одного предмета не в один день у групі {group}",
+        "group_balance": lambda: f"рівний розподіл навантаження групи {group} між чисельником і знаменником",
+        "subject_balance": lambda: f"рівний розподіл предметів групи {group} між чисельником і знаменником",
+    }.get(kind, lambda: f"{kind} {ref}")()
+
+
+def _solve_with_assumptions(model, assumption_literals: dict, curriculums: list, time_limit: float) -> SolveResult:
+    """Розв'язує модель з літералами-припущеннями й повертає конфліктне ядро.
+
+    CP-SAT повертає *достатній* (не обов'язково мінімальний) набір припущень,
+    який разом робить модель недопустимою. Він вказує, які саме налаштування
+    варто послабити першими.
+    """
+    if not assumption_literals:
+        return SolveResult(status="UNKNOWN")
+    keys = sorted(
+        assumption_literals,
+        key=lambda k: (_ASSUMPTION_ORDER.index(k[0]) if k[0] in _ASSUMPTION_ORDER else 99, str(k[1])),
+    )
+    literals = [assumption_literals[k] for k in keys]
+    model.ClearAssumptions()
+    model.AddAssumptions(literals)
+    explainer = cp_model.CpSolver()
+    explainer.parameters.max_time_in_seconds = max(1.0, float(time_limit))
+    # Ядро припущень надійно обчислюється лише одним воркером.
+    explainer.parameters.num_workers = 1
+    explainer.parameters.max_memory_in_mb = 350
+    status = explainer.Solve(model)
+    if status != cp_model.INFEASIBLE:
+        return SolveResult(status=explainer.StatusName(status))
+
+    index_by_literal = {lit.Index(): key for key, lit in assumption_literals.items()}
+    core = [index_by_literal[i] for i in explainer.SufficientAssumptionsForInfeasibility() if i in index_by_literal]
+    by_id = {c.id: c for c in curriculums}
+    group_names = {
+        c.group_id: getattr(getattr(c, "group", None), "name", None) or f"id={c.group_id}"
+        for c in curriculums
+    }
+    teacher_names: dict[int, str] = {}
+    for c in curriculums:
+        for attr, t_id in (("teacher", c.teacher_id), ("second_teacher", getattr(c, "second_teacher_id", None))):
+            name = getattr(getattr(c, attr, None), "name", None)
+            if t_id and name:
+                teacher_names.setdefault(t_id, name)
+    if not core:
+        return SolveResult(
+            status="INFEASIBLE",
+            diagnostics=["Конфлікт у базових обмеженнях (кількість пар / накладки груп і викладачів)."],
+        )
+    core.sort(key=lambda k: (_ASSUMPTION_ORDER.index(k[0]) if k[0] in _ASSUMPTION_ORDER else 99, str(k[1])))
+    lines = ["Ці обмеження разом не можуть виконатися одночасно (послабте хоча б одне):"]
+    lines += [
+        "• " + _describe_assumption(key, by_id, group_names, teacher_names)
+        for key in core[:12]
+    ]
+    if len(core) > 12:
+        lines.append(f"… і ще {len(core) - 12}")
+    return SolveResult(status="INFEASIBLE", diagnostics=lines)
+
+
 def solve(
     curriculums: list,
     constraints: list,
@@ -525,6 +645,8 @@ def solve(
     optimization_time_seconds: float | None = None,
     use_file_hints: bool = True,
     progress_path: str | os.PathLike[str] | None = None,
+    explain_infeasibility: bool = True,
+    _explain: bool = False,
 ) -> SolveResult:
     use_default_patterns = patterns is None
     patterns = VALID_PATTERNS if patterns is None else patterns
@@ -574,6 +696,23 @@ def solve(
 
     _report_progress(progress_path, "validating", 12, message="Побудова математичної моделі")
     model = cp_model.CpModel()
+    # У режимі пояснення (``_explain=True``) кожна група «послаблюваних» жорстких
+    # обмежень отримує власний літерал-припущення. Якщо модель INFEASIBLE, CP-SAT
+    # повертає мінімальний набір припущень, що разом суперечать одне одному, —
+    # і ми перекладаємо їх у зрозумілі людині причини. У звичайному режимі enf()
+    # повертає порожній список, тобто обмеження залишаються безумовними й модель
+    # ідентична попередній.
+    assumption_literals: dict[tuple, cp_model.IntVar] = {}
+
+    def enf(key: tuple) -> list:
+        if not _explain:
+            return []
+        literal = assumption_literals.get(key)
+        if literal is None:
+            literal = model.NewBoolVar("assume_" + "_".join(str(part) for part in key))
+            assumption_literals[key] = literal
+        return [literal]
+
     X = {
         (c.id, d, s): model.NewBoolVar(f"X_{c.id}_{d}_{s}")
         for c in curriculums for d in range(DAY_IDXS) for s in range(SLOTS)
@@ -621,11 +760,11 @@ def solve(
         
         req_week = getattr(c, "require_week", None)
         if req_week == "numerator":
-            model.Add(w1 == c.pairs_per_2_weeks)
-            model.Add(w2 == 0)
+            model.Add(w1 == c.pairs_per_2_weeks).OnlyEnforceIf(enf(("week_pin", c.id)))
+            model.Add(w2 == 0).OnlyEnforceIf(enf(("week_pin", c.id)))
         elif req_week == "denominator":
-            model.Add(w1 == 0)
-            model.Add(w2 == c.pairs_per_2_weeks)
+            model.Add(w1 == 0).OnlyEnforceIf(enf(("week_pin", c.id)))
+            model.Add(w2 == c.pairs_per_2_weeks).OnlyEnforceIf(enf(("week_pin", c.id)))
         else:
             slack = (
                 max(group_pin_slack[other.group_id] for other in streams[c.stream_id])
@@ -634,8 +773,8 @@ def solve(
             )
             lo_w1 = max(0, c.pairs_per_2_weeks // 2 - slack)
             hi_w1 = min(c.pairs_per_2_weeks, (c.pairs_per_2_weeks + 1) // 2 + slack)
-            model.Add(w1 >= lo_w1)
-            model.Add(w1 <= hi_w1)
+            model.Add(w1 >= lo_w1).OnlyEnforceIf(enf(("subject_balance", c.group_id)))
+            model.Add(w1 <= hi_w1).OnlyEnforceIf(enf(("subject_balance", c.group_id)))
             if lo_w1 < hi_w1:
                 unbalanced_curriculums.append((c, w1, w2))
 
@@ -661,22 +800,22 @@ def solve(
                     for d in range(DAY_IDXS):
                         for s in range(SLOTS):
                             if d not in forced_days or s not in slots:
-                                model.Add(X[(c.id, d, s)] == 0)
+                                model.Add(X[(c.id, d, s)] == 0).OnlyEnforceIf(enf(("fixed", c.id)))
                     for fd in forced_days:
                         for s_idx in slots:
-                            model.Add(X[(c.id, fd, s_idx)] == 1)
+                            model.Add(X[(c.id, fd, s_idx)] == 1).OnlyEnforceIf(enf(("fixed", c.id)))
                 else:
                     # Звичайна одна пара
                     slot_idx = c.strict_lesson - 1
                     if c.pairs_per_2_weeks == 1:
-                        model.Add(X[(c.id, dow_idx, slot_idx)] == 1)
+                        model.Add(X[(c.id, dow_idx, slot_idx)] == 1).OnlyEnforceIf(enf(("fixed", c.id)))
                     elif req == "numerator":
-                        model.Add(X[(c.id, dow_idx, slot_idx)] == 1)
+                        model.Add(X[(c.id, dow_idx, slot_idx)] == 1).OnlyEnforceIf(enf(("fixed", c.id)))
                     elif req == "denominator":
-                        model.Add(X[(c.id, dow_idx + DAYS, slot_idx)] == 1)
+                        model.Add(X[(c.id, dow_idx + DAYS, slot_idx)] == 1).OnlyEnforceIf(enf(("fixed", c.id)))
                     elif c.pairs_per_2_weeks >= 2:
-                        model.Add(X[(c.id, dow_idx, slot_idx)] == 1)
-                        model.Add(X[(c.id, dow_idx + DAYS, slot_idx)] == 1)
+                        model.Add(X[(c.id, dow_idx, slot_idx)] == 1).OnlyEnforceIf(enf(("fixed", c.id)))
+                        model.Add(X[(c.id, dow_idx + DAYS, slot_idx)] == 1).OnlyEnforceIf(enf(("fixed", c.id)))
             else:
                 # Прив'язано ТІЛЬКИ до дня (а пара яка-завгодно). 
                 # Усі пари цього предмету мають опинитися САМЕ в цей день! 
@@ -685,13 +824,13 @@ def solve(
                 expected_w2 = c.pairs_per_2_weeks if req == "denominator" else (0 if req == "numerator" else (c.pairs_per_2_weeks + 1) // 2)
                 
                 # Додаємо умову, що загальна кількість пар в цей день має дорівнювати очікуваному за тиждень навантаженню
-                model.Add(sum(X[(c.id, dow_idx, s)] for s in range(SLOTS)) == expected_w1)
-                model.Add(sum(X[(c.id, dow_idx + DAYS, s)] for s in range(SLOTS)) == expected_w2)
+                model.Add(sum(X[(c.id, dow_idx, s)] for s in range(SLOTS)) == expected_w1).OnlyEnforceIf(enf(("fixed_day", c.id)))
+                model.Add(sum(X[(c.id, dow_idx + DAYS, s)] for s in range(SLOTS)) == expected_w2).OnlyEnforceIf(enf(("fixed_day", c.id)))
 
         # Не більше 1 такої самої пари на день (якщо не дозволено блокове навчання)
         if not getattr(c, "allow_multiple_per_day", False):
             for d in range(DAY_IDXS):
-                model.Add(sum(X[(c.id, d, s)] for s in range(SLOTS)) <= 1)
+                model.Add(sum(X[(c.id, d, s)] for s in range(SLOTS)) <= 1).OnlyEnforceIf(enf(("one_per_day", c.group_id)))
 
         # Недоступність викладачів
         curator_hour = _is_curator_hour(c)
@@ -699,21 +838,21 @@ def solve(
             for s in range(SLOTS):
                 # Leave the curator-hour slot clear for ordinary curriculum.
                 if d in (3, 8) and s == 3 and not curator_hour:
-                    model.Add(X[(c.id, d, s)] == 0)
+                    model.Add(X[(c.id, d, s)] == 0).OnlyEnforceIf(enf(("thursday_reserved", c.group_id)))
                 reserved_curator_slot = d in (3, 8) and s == 3 and curator_hour
                 group_curator_id = getattr(getattr(c, "group", None), "curator_id", None)
                 if (c.teacher_id, d, s) in invalid_teacher_slots:
-                    model.Add(X[(c.id, d, s)] == 0)
+                    model.Add(X[(c.id, d, s)] == 0).OnlyEnforceIf(enf(("teacher_unavailable", c.teacher_id)))
                 if c.second_teacher_id and (c.second_teacher_id, d, s) in invalid_teacher_slots:
-                    model.Add(X[(c.id, d, s)] == 0)
+                    model.Add(X[(c.id, d, s)] == 0).OnlyEnforceIf(enf(("teacher_unavailable", c.second_teacher_id)))
                 if (c.teacher_id, d, s) in curator_unavailable_slots and not (
                     reserved_curator_slot and c.teacher_id == group_curator_id
                 ):
-                    model.Add(X[(c.id, d, s)] == 0)
+                    model.Add(X[(c.id, d, s)] == 0).OnlyEnforceIf(enf(("curator_busy", c.teacher_id)))
                 if c.second_teacher_id and (c.second_teacher_id, d, s) in curator_unavailable_slots and not (
                     reserved_curator_slot and c.second_teacher_id == group_curator_id
                 ):
-                    model.Add(X[(c.id, d, s)] == 0)
+                    model.Add(X[(c.id, d, s)] == 0).OnlyEnforceIf(enf(("curator_busy", c.second_teacher_id)))
 
     # Якщо у групи є кілька рядків навантаження з тим самим subject_id (напр., лекції + лаби або дубль),
     # не дозволяємо ставити їх в один і той самий день, якщо загальна кількість пар <= 8 і немає блоку.
@@ -729,7 +868,7 @@ def solve(
                 for d in range(DAY_IDXS):
                     model.Add(
                         sum(X[(sc.id, d, s)] for sc in subj_currs for s in range(SLOTS)) <= 1
-                    )
+                    ).OnlyEnforceIf(enf(("same_subject_day", _g_id)))
 
     unbalanced_groups = []
     for g_id, curr_list in group_curriculums.items():
@@ -757,8 +896,8 @@ def solve(
             if getattr(c, "require_week", None) == "denominator"
         )
         if pinned_num <= (group_load + 1) // 2 and pinned_den <= (group_load + 1) // 2:
-            model.Add(numerator_load >= group_load // 2)
-            model.Add(numerator_load <= (group_load + 1) // 2)
+            model.Add(numerator_load >= group_load // 2).OnlyEnforceIf(enf(("group_balance", g_id)))
+            model.Add(numerator_load <= (group_load + 1) // 2).OnlyEnforceIf(enf(("group_balance", g_id)))
             if group_load % 2 != 0:
                 unbalanced_groups.append((g_id, group_load, numerator_load, denominator_load))
         else:
@@ -810,18 +949,18 @@ def solve(
                     # Groups with < 32 pairs/2 weeks may also have 2-pair days:
                     # (1,1,0,0) or (0,1,1,0) in addition to 3- and 4-pair days,
                     # always starting from period 1 or 2 and with no windows.
-                    model.Add(slots_active[1] == 1)
-                    model.Add(slots_active[0] + slots_active[2] >= 1)
-                    model.Add(slots_active[3] <= slots_active[2])
+                    model.Add(slots_active[1] == 1).OnlyEnforceIf(enf(("day_pattern", g_id)))
+                    model.Add(slots_active[0] + slots_active[2] >= 1).OnlyEnforceIf(enf(("day_pattern", g_id)))
+                    model.Add(slots_active[3] <= slots_active[2]).OnlyEnforceIf(enf(("day_pattern", g_id)))
                     if weights.late_start:
                         day_pattern_penalties.append((1 - slots_active[0]) * (weights.late_start * 150))
                 else:
                     # The three allowed patterns ((1,1,1,0), (1,1,1,1), (0,1,1,1))
                     # are equivalent to slots 2 and 3 always being occupied and at
                     # least one of slots 1 and 4 being occupied.
-                    model.Add(slots_active[1] == 1)
-                    model.Add(slots_active[2] == 1)
-                    model.Add(slots_active[0] + slots_active[3] >= 1)
+                    model.Add(slots_active[1] == 1).OnlyEnforceIf(enf(("day_pattern", g_id)))
+                    model.Add(slots_active[2] == 1).OnlyEnforceIf(enf(("day_pattern", g_id)))
+                    model.Add(slots_active[0] + slots_active[3] >= 1).OnlyEnforceIf(enf(("day_pattern", g_id)))
                     if weights.late_start:
                         day_pattern_penalties.append((1 - slots_active[0]) * (weights.late_start * 150))
             else:
@@ -837,10 +976,10 @@ def solve(
 
             # Виховна година (закріплена 4-та пара) => у цей день рівно 4 пари.
             if d in fixed4[g_id]:
-                model.Add(slots_active[0] == 1)
-                model.Add(slots_active[1] == 1)
-                model.Add(slots_active[2] == 1)
-                model.Add(slots_active[3] == 1)
+                model.Add(slots_active[0] == 1).OnlyEnforceIf(enf(("full_day_fixed4", g_id)))
+                model.Add(slots_active[1] == 1).OnlyEnforceIf(enf(("full_day_fixed4", g_id)))
+                model.Add(slots_active[2] == 1).OnlyEnforceIf(enf(("full_day_fixed4", g_id)))
+                model.Add(slots_active[3] == 1).OnlyEnforceIf(enf(("full_day_fixed4", g_id)))
 
     hint_assignments = _schedule_hint_assignments(
         curriculums, hint_path, hints, read_files=use_file_hints
@@ -848,17 +987,22 @@ def solve(
     by_id = {c.id: c for c in curriculums}
     for c_id, day, slot in locked_assignments or ():
         if c_id in by_id and 0 <= day < DAY_IDXS and 0 <= slot < SLOTS:
-            model.Add(X[(c_id, day, slot)] == 1)
+            model.Add(X[(c_id, day, slot)] == 1).OnlyEnforceIf(enf(("locked", c_id)))
     for key, var in X.items():
         if key in hint_assignments:
             model.AddHint(var, 1)
+
+    if _explain:
+        return _solve_with_assumptions(
+            model, assumption_literals, curriculums, max_time_in_seconds
+        )
 
     actual_workers = selected_worker_count(num_workers)
 
     def new_solver(time_limit: float, random_seed: int | None) -> cp_model.CpSolver:
         instance = cp_model.CpSolver()
         instance.parameters.max_time_in_seconds = max(0.01, time_limit)
-        instance.parameters.num_search_workers = actual_workers
+        instance.parameters.num_workers = actual_workers
         instance.parameters.max_memory_in_mb = 350
         if random_seed is not None:
             instance.parameters.random_seed = random_seed
@@ -1204,7 +1348,11 @@ def solve(
     _report_progress(progress_path, "feasibility", 15, message="Пошук допустимого розкладу")
 
     opt_limit = float(optimization_time_seconds) if explicit_optimization_budget else DEFAULT_OPTIMIZATION_SECONDS
-    if max_time_in_seconds >= 180 and opt_limit <= DEFAULT_OPTIMIZATION_SECONDS:
+    if (
+        not explicit_optimization_budget
+        and max_time_in_seconds >= 180
+        and opt_limit <= DEFAULT_OPTIMIZATION_SECONDS
+    ):
         opt_limit = max(opt_limit, min(180.0, max_time_in_seconds * 0.6))
     feasibility_budget = (
         max(60.0, max_time_in_seconds * FEASIBILITY_TIME_FRACTION)
@@ -1260,10 +1408,29 @@ def solve(
                 feasible_result = result_from(feasibility_solver, status, optimized=False)
                 break
             if status != cp_model.UNKNOWN:
+                diagnostics = ["Жорсткі обмеження не дозволяють побудувати допустимий розклад."]
+                if status == cp_model.INFEASIBLE and explain_infeasibility:
+                    _report_progress(progress_path, "failed", 98, message="Пошук причини конфлікту обмежень")
+                    explanation = solve(
+                        curriculums,
+                        constraints,
+                        max_time_in_seconds=min(
+                            EXPLAIN_TIME_SECONDS,
+                            max(5.0, max_time_in_seconds - (time.monotonic() - started_at)),
+                        ),
+                        num_workers=1,
+                        patterns=None if use_default_patterns else patterns,
+                        locked_assignments=locked_assignments,
+                        weights=weights,
+                        use_file_hints=False,
+                        explain_infeasibility=False,
+                        _explain=True,
+                    )
+                    diagnostics.extend(explanation.diagnostics)
                 _report_progress(progress_path, "failed", 100, message=f"Статус: {feasibility_solver.StatusName(status)}")
                 return SolveResult(
                     status=feasibility_solver.StatusName(status),
-                    diagnostics=["Жорсткі обмеження не дозволяють побудувати допустимий розклад."],
+                    diagnostics=diagnostics,
                 )
     finally:
         feas_stop_event.set()
@@ -1322,7 +1489,7 @@ def solve(
                             min(restart_budget, remaining_phase),
                             None if seed is None else seed + phase_index * 10 + restart + 1,
                         )
-                        optimizer.parameters.num_search_workers = actual_workers
+                        optimizer.parameters.num_workers = actual_workers
                         optimizer.parameters.max_memory_in_mb = 350
                         optimizer.parameters.randomize_search = True
                         status = optimizer.Solve(model)

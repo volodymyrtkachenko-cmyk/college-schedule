@@ -141,9 +141,13 @@ async def _is_authorized_college_account(
 class _MergedClassroomResponse:
     """Minimal httpx.Response-compatible wrapper for merged paginated Classroom API payloads."""
 
-    def __init__(self, status_code: int, payload: dict[str, Any]):
+    def __init__(self, status_code: int, payload: dict[str, Any], complete: bool = True):
         self.status_code = status_code
         self._payload = payload
+        # False, якщо Google віддав лише частину сторінок (429/5xx на 2+ сторінці
+        # або досягнуто max_pages). Такий список не можна вважати повним:
+        # задачі, яких у ньому немає, НЕ можна видаляти з розкладу.
+        self.complete = complete
 
     def json(self) -> dict[str, Any]:
         return self._payload
@@ -170,21 +174,31 @@ async def _fetch_paginated_classroom_response(
     seen_tokens: set[str] = {str(next_token)}
     pages_fetched = 1
 
+    complete = True
     while next_token and pages_fetched < max_pages:
         page_params = {**base_params, "pageToken": next_token}
         page_resp = await client.get(url, params=page_params, headers=headers)
         if getattr(page_resp, "status_code", 0) != 200:
+            complete = False
+            logger.warning(
+                "Classroom pagination interrupted: url=%s page=%s status=%s",
+                url, pages_fetched + 1, getattr(page_resp, "status_code", None),
+            )
             break
         page_data = page_resp.json()
         merged_items.extend(page_data.get(item_key, []))
         pages_fetched += 1
         candidate = page_data.get("nextPageToken")
         if not candidate or str(candidate) in seen_tokens:
+            next_token = None
             break
         seen_tokens.add(str(candidate))
         next_token = candidate
 
-    return _MergedClassroomResponse(200, {item_key: merged_items})
+    if next_token and complete:
+        # Вичерпали max_pages, а Google ще має сторінки.
+        complete = False
+    return _MergedClassroomResponse(200, {item_key: merged_items}, complete=complete)
 
 
 def _infer_subgroups_from_lessons(
@@ -826,6 +840,9 @@ async def perform_course_sync(
             if isinstance(cw_resp, Exception) or cw_resp.status_code != 200:
                 failed_coursework_course_ids.add(str(course_id))
             else:
+                if not getattr(cw_resp, "complete", True):
+                    # Неповний список: нові задачі додаємо, але старі не видаляємо.
+                    failed_coursework_course_ids.add(str(course_id))
                 for cw in cw_resp.json().get("courseWork", []):
                     cw_id = cw.get("id")
                     alt_link = (cw.get("alternateLink") or "").strip()
