@@ -6,13 +6,18 @@ import { getGroupCourse } from "../lib/groupInfo";
 import { useViewportTier } from "../lib/useViewportTier";
 import { CloseIcon } from "./ui/Icons";
 
+// Окремі завантажувачі, щоб чанк діалогу можна було підвантажити заздалегідь:
+// раніше після кліку по групі 2–3 с не було жодної реакції, поки вантажився чанк.
+const loadStudentOnboarding = () => import("./StudentOnboardingModal");
+const loadTeacherOnboarding = () => import("./TeacherOnboardingModal");
+
 const StudentOnboardingModal = dynamic(
-  () => import("./StudentOnboardingModal").then((m) => m.StudentOnboardingModal),
+  () => loadStudentOnboarding().then((m) => m.StudentOnboardingModal),
   { ssr: false }
 );
 
 const TeacherOnboardingModal = dynamic(
-  () => import("./TeacherOnboardingModal").then((m) => m.TeacherOnboardingModal),
+  () => loadTeacherOnboarding().then((m) => m.TeacherOnboardingModal),
   { ssr: false }
 );
 
@@ -49,6 +54,8 @@ export function WelcomeScreen({
   const [search, setSearch] = useState("");
   const [courseFilter, setCourseFilter] = useState<number | null>(null);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
+  // id рядка, по якому клікнули, поки вантажиться діалог налаштування.
+  const [pendingId, setPendingId] = useState<number | null>(null);
 
   const options = useMemo(() => {
     if (mode !== "student") return teachers;
@@ -73,15 +80,31 @@ export function WelcomeScreen({
     el?.scrollIntoView?.({ block: "nearest" });
   }, [highlightedIndex, step, filtered, mode]);
 
+  // Підвантажуємо чанк діалогу, щойно користувач перейшов до вибору зі списку.
+  useEffect(() => {
+    if (step !== 2) return;
+    void (mode === "student" ? loadStudentOnboarding() : loadTeacherOnboarding()).catch(() => {});
+  }, [step, mode]);
+
   const handleSelectItem = (item: ReferenceRecord) => {
-    if (mode === "student") {
-      setSelectedStudentGroupId(item.id);
-      setShowStudentGuide(true);
-    } else {
-      setSelectedTeacherId(item.id);
-      setShowTeacherGuide(true);
-    }
+    if (pendingId !== null) return;
+    const isStudent = mode === "student";
+    setPendingId(item.id);
+    const open = () => {
+      setPendingId(null);
+      if (isStudent) {
+        setSelectedStudentGroupId(item.id);
+        setShowStudentGuide(true);
+      } else {
+        setSelectedTeacherId(item.id);
+        setShowTeacherGuide(true);
+      }
+    };
+    // Навіть якщо чанк не завантажився (офлайн), відкриваємо — dynamic() спробує ще раз.
+    (isStudent ? loadStudentOnboarding() : loadTeacherOnboarding()).then(open, open);
   };
+  const listboxId = `welcome-listbox-${mode}`;
+  const activeOption = filtered[highlightedIndex];
 
   const Title = standalone ? "h1" : "h2";
   return (
@@ -201,6 +224,11 @@ export function WelcomeScreen({
                  <input 
                    autoFocus={isDesktop}
                    type="search"
+                   role="combobox"
+                   aria-autocomplete="list"
+                   aria-expanded={filtered.length > 0}
+                   aria-controls={listboxId}
+                   aria-activedescendant={activeOption ? `welcome-option-${mode}-${activeOption.id}` : undefined}
                    autoCorrect="off"
                    autoCapitalize="off"
                    spellCheck={false}
@@ -269,9 +297,15 @@ export function WelcomeScreen({
                )}
              </div>
              
-             <div className="flex-1 min-h-[150px] overflow-y-auto overflow-x-clip [scrollbar-gutter:stable] overscroll-contain pr-1 space-y-2 custom-scrollbar pb-4" role="listbox">
+             <div className="flex-1 min-h-[150px] overflow-y-auto overflow-x-clip [scrollbar-gutter:stable] overscroll-contain pr-1 space-y-2 custom-scrollbar pb-4"
+               role="listbox"
+               id={listboxId}
+               aria-label={mode === "student" ? "Групи" : "Викладачі"}
+               aria-busy={pendingId !== null || undefined}
+             >
                 {filtered.map((item, idx) => {
                   const isHighlighted = idx === highlightedIndex;
+                  const isPending = pendingId === item.id;
                   const badge = mode === "student" ? getGroupSearchBadge(item) : null;
                   return (
                     <button
@@ -279,17 +313,21 @@ export function WelcomeScreen({
                       id={`welcome-option-${mode}-${item.id}`}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={isHighlighted}
+                      aria-busy={isPending || undefined}
                       onMouseEnter={() => setHighlightedIndex(idx)}
                       onClick={() => handleSelectItem(item)}
                       className={`w-full rounded-xl border p-3.5 text-left font-medium text-sys-text-primary transition-[border-color,background-color,transform] duration-fast ease-smooth active:scale-[0.98] flex items-center justify-between gap-2 ${
-                        isHighlighted
+                        isHighlighted || isPending
                           ? "border-sys-accent/60 bg-sys-accent/10 shadow-xs"
                           : "border-transparent bg-sys-card/50 hover:border-sys-border hover:bg-sys-card"
                       }`}
                     >
                       <span className="truncate font-semibold">{item.name}</span>
-                      {badge && badge !== item.name && (
+                      {isPending ? (
+                        <span className="size-4 shrink-0 rounded-full border-2 border-sys-accent border-t-transparent animate-spin motion-reduce:animate-none" role="status" aria-label="Відкриваю налаштування" />
+                      ) : badge && badge !== item.name && (
                         <span className="shrink-0 rounded-md bg-sys-bg/80 border border-sys-border/70 px-2 py-0.5 text-[11px] font-medium text-sys-text-secondary">
                           {badge}
                         </span>

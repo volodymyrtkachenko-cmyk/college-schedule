@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SearchIcon } from "@/components/ui/Icons";
+import { NotFoundMarker } from "@/components/navigation/NotFoundMarker";
 
 // Без цього файлу Next.js показує англомовну сторінку «404 This page could not be found»
 // на білому фоні, яка ігнорує темну тему й не дає шляху назад до розкладу.
@@ -16,7 +17,8 @@ export default function NotFound() {
       tabIndex={-1}
       className="min-h-dvh flex items-center justify-center p-4 pb-28 bg-[var(--page-bg)] text-sys-text-primary outline-none"
     >
-      <div className="w-full max-w-md p-6 rounded-2xl bg-sys-card border border-sys-border shadow-lg text-center space-y-4">
+      <NotFoundMarker />
+      <div className="not-found-card w-full max-w-md p-6 rounded-2xl bg-sys-card border border-sys-border shadow-lg text-center space-y-4">
         <div className="w-14 h-14 mx-auto rounded-full bg-sys-hover border border-sys-border flex items-center justify-center text-sys-text-secondary">
           <SearchIcon className="h-6 w-6" />
         </div>
