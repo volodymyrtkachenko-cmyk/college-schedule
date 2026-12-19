@@ -9,6 +9,7 @@ import { SchedulePeriodCard } from "./SchedulePeriodCard";
 import { UKR_WEEKDAY_LONG_FMT, UKR_DAY_MONTH_LONG_FMT } from "../lib/date";
 import { calendarDateIsoToUtcDate } from "../lib/calendarDate";
 import { useDaySwipe } from "./schedule/useDaySwipe";
+import { NowNextStrip } from "./schedule/NowNextStrip";
 
 function formatDayParts(dateStr?: string): { weekday: string; dayMonth: string } {
   if (!dateStr) return { weekday: "", dayMonth: "" };
@@ -151,13 +152,22 @@ export const DayPager = memo(function DayPager({
             {actions}
           </header>
           {focusRequest}
+          {isToday && orderedLessons.length > 0 && <NowNextStrip day={schedule} />}
 
-          <div className={`flex flex-col w-full ${orderedLessons.length ? "schedule-day-stack" : "flex-1"}`}>
+          <div
+            className={`flex flex-col w-full ${orderedLessons.length ? "schedule-day-stack" : "flex-1"} ${
+              daySlideDir !== 0 && !shouldReduceMotion ? "day-stagger" : ""
+            }`}
+          >
           {orderedLessons.length > 0 ? (
-            orderedLessons.map((lesson) => {
+            orderedLessons.map((lesson, index) => {
               const lessonKey = `${lesson.id}-${lesson.lesson_number}`;
               return (
-                <div key={lessonKey} className="flex flex-col gap-2.5">
+                <div
+                  key={lessonKey}
+                  className="day-stagger-item flex flex-col gap-2.5"
+                  style={{ "--stagger-index": index } as React.CSSProperties}
+                >
                   <LessonCard
                     lesson={lesson}
                     targetDate={schedule.date}
@@ -182,7 +192,7 @@ export const DayPager = memo(function DayPager({
           ) : schedule.period_info ? (
             <SchedulePeriodCard period={schedule.period_info} isToday={isToday} />
           ) : (
-            <div className="flex flex-1 min-h-[300px] flex-col items-center justify-center rounded-2xl border border-dashed border-sys-border bg-sys-card/30 px-6 py-12 text-center text-sys-text-muted my-auto">
+            <div className="empty-state-enter flex flex-1 min-h-[300px] flex-col items-center justify-center rounded-2xl border border-dashed border-sys-border bg-sys-card/30 px-6 py-12 text-center text-sys-text-muted my-auto">
               <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-sys-bg border border-sys-border text-sys-accent shadow-xs">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
