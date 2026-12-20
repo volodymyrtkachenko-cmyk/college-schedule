@@ -17,6 +17,32 @@ export function isJwtFresh(token: string | null | undefined, minSecondsRemaining
   }
 }
 
+/**
+ * How early to renew an access token before it expires: a quarter of its lifetime,
+ * between one minute and two days. Long-lived (30-day) tokens keep the old two-day lead;
+ * short-lived ones are not renewed on every page load.
+ */
+export function refreshLeadSeconds(token: string | null | undefined): number {
+  const MAX_LEAD = 2 * 86400;
+  if (!token) return MAX_LEAD;
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return MAX_LEAD;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (typeof payload.exp !== "number" || typeof payload.iat !== "number") return MAX_LEAD;
+    const lifetime = payload.exp - payload.iat;
+    if (!(lifetime > 0)) return MAX_LEAD;
+    return Math.min(MAX_LEAD, Math.max(60, Math.floor(lifetime / 4)));
+  } catch {
+    return MAX_LEAD;
+  }
+}
+
+/** True when the token should be renewed in the background now. */
+export function needsProactiveRefresh(token: string | null | undefined): boolean {
+  return !isJwtFresh(token, refreshLeadSeconds(token));
+}
+
 export function loadStoredAdminSession(): {
   session: AuthSession | null;
   refreshToken: string | null;
@@ -62,6 +88,15 @@ export function clearStoredAdminSession(): void {
   } catch {}
 }
 
+export const PRIVATE_RUNTIME_CACHES = [
+  "api-directory",
+  "api-public",
+  "cross-origin",
+  "apis",
+  "api-schedule",
+  "api-classroom",
+] as const;
+
 export function purgePrivateClientCaches(): void {
   if (typeof window === "undefined") return;
   try {
@@ -81,8 +116,11 @@ export function purgePrivateClientCaches(): void {
   } catch {}
   try {
     if ("caches" in window && typeof window.caches?.delete === "function") {
-      void window.caches.delete("api-schedule").catch(() => {});
-      void window.caches.delete("api-classroom").catch(() => {});
+      // Keep in sync with PRIVATE_RUNTIME_CACHES in pwa/runtimeCaching.mjs. "cross-origin" and
+      // "apis" may still hold API answers stored by older service-worker versions.
+      for (const name of PRIVATE_RUNTIME_CACHES) {
+        void window.caches.delete(name).catch(() => {});
+      }
     }
   } catch {}
 }

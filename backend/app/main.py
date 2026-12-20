@@ -187,6 +187,22 @@ import logging
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+@app.exception_handler(OverflowError)
+async def overflow_handler(request: Request, exc: OverflowError):
+    # e.g. an id far beyond BIGINT in a query string: a client error, not a server failure.
+    return JSONResponse(status_code=422, content={"detail": "Некоректне значення параметра"})
+
+
+try:
+    from sqlalchemy.exc import DataError as _SQLDataError
+
+    @app.exception_handler(_SQLDataError)
+    async def db_data_error_handler(request: Request, exc: Exception):
+        return JSONResponse(status_code=422, content={"detail": "Некоректне значення параметра"})
+except ImportError:  # pragma: no cover
+    pass
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logging.getLogger("app").error(
@@ -209,10 +225,30 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_origin_regex=r"https://(www\.)?rozklad-dfkr\.pp\.ua",
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
+    # Without this the browser hides ETag/Date from cross-origin JS: the client ETag cache
+    # and the server clock offset silently did nothing on rozklad-dfkr.pp.ua.
+    expose_headers=["ETag", "Date", "Last-Modified", "Retry-After"],
     max_age=86400,
 )
+
+_DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
+# The API returns JSON only: nothing may be framed, scripted or embedded from its responses.
+_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+
+def apply_security_headers(request: Request, response) -> None:
+    headers = response.headers
+    headers["X-Content-Type-Options"] = "nosniff"
+    headers["Referrer-Policy"] = "no-referrer"
+    headers.setdefault("X-Frame-Options", "DENY")
+    headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+    if not request.url.path.startswith(_DOCS_PATHS):
+        headers.setdefault("Content-Security-Policy", _API_CSP)
+    if settings.is_production:
+        headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
 @app.middleware("http")
 async def analytics_middleware(request: Request, call_next):
@@ -221,8 +257,7 @@ async def analytics_middleware(request: Request, call_next):
     start_time = time.time()
     try:
         response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        apply_security_headers(request, response)
         private = request.url.path.startswith(("/api/health/", "/api/drafts", "/api/auth", "/api/classroom",
                                                "/api/users", "/api/ping", "/api/push/", "/api/metrics", "/api/admin"))
         if private or response.status_code >= 400 or "authorization" in request.headers:

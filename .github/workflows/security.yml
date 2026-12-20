@@ -1,0 +1,84 @@
+name: Weekly security audit
+on:
+  schedule:
+    - cron: "17 5 * * 1"   # Monday 05:17 UTC (07:17/08:17 Kyiv), before classes
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: weekly-security-audit
+  cancel-in-progress: false
+
+jobs:
+  python-deps:
+    name: pip-audit (backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pip-audit
+      - name: Audit backend/requirements.txt
+        run: |
+          set -o pipefail
+          pip-audit -r backend/requirements.txt --progress-spinner off --desc on | tee "$RUNNER_TEMP/pip-audit.txt"
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### pip-audit'; echo '```'; cat "$RUNNER_TEMP/pip-audit.txt" 2>/dev/null | tail -n 40; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  node-deps:
+    name: npm audit (frontend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Full report (build and dev tools included, never fails)
+        working-directory: frontend
+        run: |
+          npm audit --package-lock-only || true
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/npm-audit.json" || true
+      - name: Runtime dependencies must have no high/critical advisories
+        # Expected to stay red until Next.js is upgraded from 14.2 (end of life) to 15.5+/16:
+        # see the December 2026 security report for which advisories apply on Vercel.
+        working-directory: frontend
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: npm-audit
+          path: ${{ runner.temp }}/npm-audit.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:${{ matrix.language }}

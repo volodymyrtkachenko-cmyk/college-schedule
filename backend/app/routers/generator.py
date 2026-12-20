@@ -799,6 +799,9 @@ async def generate_schedule(
     db.add(draft)
     await db.commit()
     await db.refresh(draft)
+    response_body = ScheduleDraftResponse.model_validate(draft)
+    # Hand the pooled connection back now: generation runs for minutes and uses its own session.
+    await db.close()
     background_tasks.add_task(
         _complete_generation,
         draft.id,
@@ -809,4 +812,4 @@ async def generate_schedule(
         locked_assignments,
         run_settings,
     )
-    return draft
+    return response_body

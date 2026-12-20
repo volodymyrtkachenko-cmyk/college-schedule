@@ -132,7 +132,9 @@ async def sync_classroom_client_state(
 
 
 @router.post("/sync-all")
+@limiter.limit("6/minute")
 async def manual_trigger_sync_all(
+    request: Request,
     cron_key: Optional[str] = Header(None, alias="X-Cron-Key"),
     auth: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),

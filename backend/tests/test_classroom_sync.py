@@ -2095,7 +2095,13 @@ async def test_classroom_sync_handles_long_photo_url_and_profile_fields(classroo
         assert data["group_id"] == group_id
 
         # Перевіряємо статус групи та збережені акаунти
-        st_resp = await client.get(f"/api/classroom/groups/{group_id}/status")
+        guest = (await client.get(f"/api/classroom/groups/{group_id}/status")).json()
+        assert guest["connected_accounts_count"] == 1
+        assert guest["accounts"] == []  # student identities are staff-only
+
+        st_resp = await client.get(
+            f"/api/classroom/groups/{group_id}/status", headers={"X-Teacher-Pin": "test-teacher-pin"}
+        )
         assert st_resp.status_code == 200
         st_data = st_resp.json()
         assert st_data["connected_accounts_count"] == 1
@@ -2191,7 +2197,9 @@ async def test_dynamic_subgroup_detection_for_arbitrary_teachers(classroom_db):
         assert resp2.status_code == 200
 
         # Перевіряємо збережені акаунти у статусі
-        st_resp = await client.get(f"/api/classroom/groups/{g_id}/status")
+        st_resp = await client.get(
+            f"/api/classroom/groups/{g_id}/status", headers={"X-Teacher-Pin": "test-teacher-pin"}
+        )
         assert st_resp.status_code == 200
         st_data = st_resp.json()
         assert st_data["connected_accounts_count"] == 2

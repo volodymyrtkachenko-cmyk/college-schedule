@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { CloseIcon, ShareUploadIcon } from "./ui/Icons";
+import { INSTALL_DISMISS_KEY, installBannerHiddenUntil, installDismissal } from "../lib/pwa";
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
+  userChoice?: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
-
-const DISMISS_KEY = "pwa_install_prompt_dismissed";
 
 export function InstallPrompt() {
   const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null);
@@ -16,13 +16,16 @@ export function InstallPrompt() {
   const [dismissed, setDismissed] = useState(true); // default true until checked
 
   useEffect(() => {
-    // Перевірка збереженого закриття
-    if (typeof window !== "undefined" && window.localStorage) {
-      if (localStorage.getItem(DISMISS_KEY) === "true") {
+    // Перевірка збереженого закриття: банер повертається через 30 днів після «×»
+    // (14 днів, якщо скасовано системне вікно), а після встановлення — ніколи.
+    try {
+      if (installBannerHiddenUntil(localStorage.getItem(INSTALL_DISMISS_KEY), Date.now()) > Date.now()) {
         return;
       }
-      setDismissed(false);
+    } catch {
+      // Пошкоджене значення або недоступне сховище: показуємо банер як уперше.
     }
+    setDismissed(false);
 
     // Перевірка, що пристрій — саме телефон (не ПК і не планшет)
     const checkIsPhone = () => {
@@ -70,19 +73,29 @@ export function InstallPrompt() {
       }
     };
 
+    const onInstalled = () => {
+      setInstallEvent(null);
+      setDismissed(true);
+      try {
+        localStorage.setItem(INSTALL_DISMISS_KEY, installDismissal(3650, Date.now()));
+      } catch {}
+    };
+
     window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
     window.addEventListener("pwa-install-ready", onInstallReady);
+    window.addEventListener("appinstalled", onInstalled);
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
       window.removeEventListener("pwa-install-ready", onInstallReady);
+      window.removeEventListener("appinstalled", onInstalled);
     };
   }, []);
 
-  const handleDismiss = () => {
+  const handleDismiss = (days = 30) => {
     setDismissed(true);
     setInstallEvent(null);
     try {
-      localStorage.setItem(DISMISS_KEY, "true");
+      localStorage.setItem(INSTALL_DISMISS_KEY, installDismissal(days, Date.now()));
     } catch {
       // ignore storage errors
     }
@@ -102,14 +115,16 @@ export function InstallPrompt() {
             className="rounded-lg bg-sys-accent px-3 py-1.5 text-xs font-bold text-white shadow-xs active:scale-95 transition-transform"
             onClick={async () => {
               await installEvent.prompt();
-              handleDismiss();
+              const choice = await installEvent.userChoice?.catch(() => undefined);
+              // The browser fires "beforeinstallprompt" only once: hide the banner either way.
+              handleDismiss(choice?.outcome === "accepted" ? 3650 : 14);
             }}
           >
             Встановити
           </button>
           <button
             type="button"
-            onClick={handleDismiss}
+            onClick={() => handleDismiss()}
             aria-label="Закрити сповіщення про встановлення"
             title="Закрити"
             className="flex h-7 w-7 items-center justify-center rounded-lg text-sys-text-secondary hover:bg-sys-accent/15 hover:text-sys-text-primary active:scale-90 transition-colors"
@@ -132,7 +147,7 @@ export function InstallPrompt() {
       </span>
       <button
         type="button"
-        onClick={handleDismiss}
+        onClick={() => handleDismiss()}
         aria-label="Закрити підказку"
         title="Закрити"
         className="flex h-6 w-6 items-center justify-center rounded text-sys-text-secondary hover:text-sys-text-primary active:scale-90 transition-colors"

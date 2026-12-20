@@ -20,6 +20,7 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     get_current_user,
+    burn_password_check,
     verify_password,
     verify_password_async,
 )
@@ -30,12 +31,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(min_length=1)
-    password: str = Field(min_length=1)
+    username: str = Field(min_length=1, max_length=150)
+    # Argon2 hashes any length; the cap stops multi-megabyte bodies from burning CPU.
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str | None = None
+    refresh_token: str | None = Field(default=None, max_length=4096)
 
 
 class UserResponse(BaseModel):
@@ -90,11 +92,33 @@ async def _cleanup_expired_blocklist(db: AsyncSession) -> None:
         logger.warning("Token blocklist cleanup skipped: %s", exc)
 
 
+async def _revoke_after_refresh_reuse(db: AsyncSession, user: User, claims: dict) -> None:
+    """A refresh token was presented again long after it was rotated.
+
+    Either a stolen copy is being replayed or the legitimate client lost the newer token.
+    Both cases are resolved safely by ending every session of this user (OAuth 2.0 BCP,
+    refresh token rotation with reuse detection). Only tokens of the current session
+    generation trigger this, so an already-revoked old token cannot log the admin out again.
+    """
+    if claims.get("session_version") != getattr(user, "session_version", 1):
+        return
+    try:
+        user.session_version = getattr(user, "session_version", 1) + 1
+        await db.commit()
+        logger.warning("Refresh token reuse detected for user_id=%s; all sessions revoked", user.id)
+    except Exception as exc:
+        await db.rollback()
+        logger.warning("Refresh token reuse revocation skipped: %s", exc)
+
+
 @router.post("/login", response_model=TokenResponse)
 @limiter.limit("5/minute")
 async def login(request: Request, payload: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)):
     user = await db.scalar(select(User).where(User.username == payload.username).options(selectinload(User.allowed_groups)))
-    if user is None or not user.password_hash or not await verify_password_async(payload.password, user.password_hash):
+    if user is None or not user.password_hash:
+        await burn_password_check(payload.password)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неправильне ім'я користувача або пароль")
+    if not await verify_password_async(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неправильне ім'я користувача або пароль")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Обліковий запис неактивний")
@@ -119,6 +143,10 @@ def _verify_csrf_origin(request: Request) -> None:
             r"https://(www\.)?rozklad-dfkr\.pp\.ua", origin
         ):
             raise HTTPException(status_code=403, detail="Недозволене джерело запиту")
+    elif (request.headers.get("sec-fetch-site") or "").lower() == "cross-site":
+        # Browsers always send Origin on cross-site POST. A cross-site request without it
+        # carries the SameSite=None refresh cookie from an unknown page, so it is refused.
+        raise HTTPException(status_code=403, detail="Недозволене джерело запиту")
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -173,12 +201,13 @@ async def refresh(
                         if blocked_at is None or (now_utc - blocked_at).total_seconds() > 60:
                             if len(candidates) > 1 and candidate_token != candidates[-1]:
                                 continue
+                            await _revoke_after_refresh_reuse(db, user, claims)
                             raise HTTPException(
                                 status_code=401,
                                 detail="Термін дії сеансу завершився. Будь ласка, увійдіть знову.",
                             )
 
-                if claims.get("session_version") and claims.get("session_version") != getattr(user, "session_version", 1):
+                if claims.get("session_version") != getattr(user, "session_version", 1):
                     if len(candidates) > 1 and candidate_token != candidates[-1]:
                         continue
                     raise HTTPException(status_code=401, detail="Сесія відкликана. Будь ласка, увійдіть знову.")

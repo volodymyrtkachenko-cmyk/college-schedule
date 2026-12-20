@@ -6,7 +6,7 @@ import time as _time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,7 +44,7 @@ router = APIRouter()
 async def clear_all_classroom_data(
     request: Request,
     group_id: Optional[int] = None,
-    wipe_secret: Optional[str] = None,
+    wipe_secret: Optional[str] = Header(None, alias="X-Wipe-Secret"),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -52,6 +52,9 @@ async def clear_all_classroom_data(
     та автоматичні нотатки/посилання/ДЗ.
     Ручні текстові нотатки студентів та викладачів залишаються недоторканими.
     """
+    if "wipe_secret" in request.query_params:
+        # A secret in the URL ends up in proxy and router access logs. Only the header is accepted.
+        raise HTTPException(status_code=400, detail="Передайте секрет у заголовку X-Wipe-Secret")
     configured_secret = settings.wipe_secret or os.environ.get("WIPE_SECRET")
     if not configured_secret or not wipe_secret or not hmac.compare_digest(wipe_secret, configured_secret):
         raise HTTPException(status_code=403, detail="Невірний секрет очищення")
@@ -126,8 +129,22 @@ async def get_classroom_group_status(
     if response is not None:
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Vary"] = "Origin, Accept-Encoding, X-Classroom-Session, X-Classroom-User-Id, X-Classroom-Email, X-Teacher-Pin, Authorization"
-    from app.services.classroom_access import check_classroom_group_access
+    from app.services import cache_rev
+    from app.services.classroom_access import (
+        check_classroom_group_access,
+        check_teacher_access,
+        get_cached_guest_status,
+        store_guest_status,
+    )
     has_access = await check_classroom_group_access(db, group_id, request)
+    # Student e-mails, names, photos, Google ids and token errors are staff-only data.
+    is_staff = has_access and await check_teacher_access(db, request, group_id=group_id)
+    guest_revision = (cache_rev.global_rev, cache_rev.group_rev.get(group_id, 0))
+    if not has_access:
+        cached = get_cached_guest_status(group_id, guest_revision)
+        if cached is not None:
+            cached["sync_in_progress"] = group_id in _SYNC_LOCK_GROUPS
+            return cached
 
     binding = await db.scalar(
         select(ClassroomGroupBinding).where(
@@ -139,7 +156,9 @@ async def get_classroom_group_status(
     has_active_creds = accounts_summary["connected_accounts_count"] > 0
 
     tasks = classroom_state._latest_group_tasks.get(group_id)
-    if tasks is None and (binding or has_active_creds):
+    # Guests never receive tasks: rebuilding them from notes would be wasted DB work, and an
+    # anonymous request must not be able to start Google API syncs for arbitrary groups.
+    if has_access and tasks is None and (binding or has_active_creds):
         tasks = await classroom_sync.reconstruct_tasks_from_notes(db, group_id, binding)
 
         # 2.2: Після перезапуску сервера автоматично запускаємо позачергову фонову синхронізацію групи,
@@ -159,7 +178,7 @@ async def get_classroom_group_status(
         or (_iso_utc(binding.last_synced_at) if (binding and binding.last_synced_at) else None)
     )
 
-    return {
+    payload = {
         "connected": bool(binding) or has_active_creds,
         "last_synced_at": last_synced,
         "has_refresh_token": bool(binding and binding.refresh_token) or has_active_creds,
@@ -168,8 +187,21 @@ async def get_classroom_group_status(
         "unmapped_tasks": _latest_unmapped_tasks.get(group_id, []) if has_access else [],
         "tasks": (tasks if tasks is not None else []) if has_access else [],
         "requires_auth": not has_access,
-        **accounts_summary,
+        **_public_accounts_summary(accounts_summary, is_staff),
     }
+    if not has_access:
+        store_guest_status(group_id, guest_revision, payload)
+    return payload
+
+
+def _public_accounts_summary(summary: dict, is_staff: bool) -> dict:
+    """Keep aggregate counts public, but never expose per-student identities to guests or classmates."""
+    if is_staff:
+        return summary
+    redacted = dict(summary)
+    redacted["accounts"] = []
+    redacted["worker_heartbeat"] = None
+    return redacted
 
 
 @router.get("/credentials/diagnostics")
