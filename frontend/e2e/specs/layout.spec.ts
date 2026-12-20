@@ -84,6 +84,12 @@ test("тижневий вигляд", async ({ page }, testInfo) => {
     expect.soft(Math.abs(grid!.x + grid!.width - (actions!.x + actions!.width)), "вирівнювання сітки тижня").toBeLessThanOrEqual(2);
   }
 
+  // Назви днів у заголовках колонок не обрізаються («Сер…» на 1024px).
+  const clippedDays = await page.locator("[data-morph-day]").evaluateAll((els) =>
+    els.filter((e) => e.getBoundingClientRect().width > 0 && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent),
+  );
+  expect.soft(clippedDays, "обрізані назви днів у сітці тижня").toEqual([]);
+
   await schedule.nextWeek();
   await expect(schedule.lessonTitle(SUBJECTS.denominatorOnly)).toBeVisible();
   await capture(page, testInfo, "04-week-next");
