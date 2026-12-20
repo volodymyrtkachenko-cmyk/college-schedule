@@ -96,8 +96,8 @@ test.describe("Доступність", () => {
     await expect(schedule.pickerTrigger).toHaveAttribute("aria-haspopup", /dialog|true/);
 
     if (schedule.isDesktop) {
-      await expect(schedule.viewToggle.getByRole("button", { name: "День" })).toHaveAttribute("aria-pressed", "true");
-      await expect(schedule.viewToggle.getByRole("button", { name: "Тиждень" })).toHaveAttribute("aria-pressed", "false");
+      await expect(schedule.viewToggle.getByRole("button", { name: "День", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(schedule.viewToggle.getByRole("button", { name: "Тиждень", exact: true })).toHaveAttribute("aria-pressed", "false");
     } else {
       await expect(page.getByRole("tablist", { name: "Дні тижня" }).getByRole("tab")).toHaveCount(5);
       await expect(page.locator('[role=tablist][aria-label="Дні тижня"] [role=tab][aria-selected="true"]')).toHaveCount(1);

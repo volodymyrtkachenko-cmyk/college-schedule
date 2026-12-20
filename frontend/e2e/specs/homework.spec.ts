@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../fixtures/test";
+import { test, expect, seedHomeGroup } from "../fixtures/test";
 import { mockClassroom, seedLinkedClassroom, TASKS } from "../fixtures/classroom";
 import { SchedulePage } from "../pages/SchedulePage";
 
@@ -12,6 +12,11 @@ async function openTasks(page: Page, schedule: SchedulePage) {
 }
 
 test.describe("Домашні завдання (Google Classroom, мережа замокана)", () => {
+  // Студент відкриває свою (домашню) групу — лише тоді є вкладка «Завдання» в нижній навігації.
+  test.beforeEach(async ({ page }) => {
+    await seedHomeGroup(page);
+  });
+
   test("без прив'язки: завдання захищені, приклад завдання відкривається і закривається", async ({ page }) => {
     const schedule = new SchedulePage(page);
     await schedule.gotoGroup("85");

@@ -1,5 +1,5 @@
 import type { Page, TestInfo } from "@playwright/test";
-import { test, expect } from "../fixtures/test";
+import { test, expect, seedHomeGroup } from "../fixtures/test";
 import { auditLayout, CLS_INIT_SCRIPT, type LayoutReport } from "../fixtures/layout-audit";
 import { mockClassroom, seedLinkedClassroom, TASKS } from "../fixtures/classroom";
 import { SUBJECTS } from "../fixtures/data";
@@ -15,6 +15,11 @@ async function capture(page: Page, testInfo: TestInfo, name: string, opts: { che
   const report: LayoutReport = await auditLayout(page);
   const file = testInfo.outputPath(`${testInfo.project.name}--${name}.png`);
   await page.screenshot({ path: file, fullPage: true, animations: "disabled" });
+  // CI: артефакти Actions не завжди можна завантажити, тому за потреби дублюємо стислий JPEG у лог.
+  if (process.env.E2E_LOG_SCREENSHOTS === "1") {
+    const jpeg = await page.screenshot({ fullPage: true, type: "jpeg", quality: 60, scale: "css", animations: "disabled" });
+    console.log(`[shot:${testInfo.project.name}--${name}]${jpeg.toString("base64")}[/shot]`);
+  }
   await testInfo.attach(`${name}.png`, { path: file, contentType: "image/png" });
   await testInfo.attach(`${name}.layout.json`, { body: JSON.stringify(report, null, 2), contentType: "application/json" });
   console.log(`[layout] ${testInfo.project.name} ${name} ${JSON.stringify(report)}`);
@@ -81,6 +86,7 @@ test("пікер груп", async ({ page }, testInfo) => {
 });
 
 test("завдання Classroom (замокано)", async ({ page }, testInfo) => {
+  await seedHomeGroup(page);
   await seedLinkedClassroom(page);
   await mockClassroom(page, { kind: "tasks", tasks: [TASKS.pending, TASKS.overdue, TASKS.done] });
   const schedule = new SchedulePage(page);

@@ -455,7 +455,9 @@ export function ScheduleWeekGrid({
   );
 
   return (
-    <div className="relative w-full pb-4 overflow-x-clip -mx-3 px-3">
+    // Без w-full: блок з від'ємними полями сам розтягується на ширину батька + 2×12px.
+    // З w-full права межа сітки була на 24px лівіше за рядок заголовка тижня.
+    <div className="relative pb-4 overflow-x-clip -mx-3 px-3">
       {/* Desktop (>= 1024px): 5-column synchronized CSS Grid by lesson numbers */}
       {renderDesktop && (
         <div

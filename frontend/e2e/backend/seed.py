@@ -13,7 +13,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base
-from app.models import BellSchedule, Faculty, Group, Schedule, Subject, Teacher
+from app.models import BellSchedule, Faculty, Group, Schedule, Setting, Subject, Teacher
 
 LONG_SUBJECT = "Основи філософських знань (філософія та релігієзнавство), соціологія"
 LONG_ROOM = "Лабораторія мікропроцесорної техніки 305-а"
@@ -28,6 +28,8 @@ async def seed(db_path: Path) -> None:
 
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as s:
+        # Початок семестру як у 2026/27: тиждень 21–27.12 — 17-й, чисельник.
+        s.add(Setting(key="semester_start", value="2026-09-01"))
         ki = Faculty(id=15, name="Комп'ютерна інженерія", short_name="КІ")
         s.add(ki)
         await s.flush()

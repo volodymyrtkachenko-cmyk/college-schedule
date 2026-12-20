@@ -65,13 +65,14 @@ export const NowNextStrip = memo(function NowNextStrip({ day }: { day: ScheduleR
           type="button"
           onClick={() => jumpToLesson(next.key)}
           className="mt-1 flex w-full min-h-9 items-baseline gap-1.5 rounded-lg text-left text-sm transition-colors duration-fast hover:text-sys-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-sys-accent"
-          aria-label={`Перейти до пари ${next.lessonNumber}: ${next.subject}, о ${formatClock(next.start)}${room ? `, ${room}` : ""}`}
+          // Імʼя кнопки — її видимий текст (WCAG 2.5.3); дію пояснює прихований хвіст.
         >
           <span className="shrink-0 font-semibold text-sys-text-secondary tabular-nums">
             {state.status === "before" ? "Перша" : "Далі"} о {formatClock(next.start)}
           </span>
           <span className="min-w-0 truncate font-semibold text-sys-text-primary">{next.subject}</span>
           {room && <span className="shrink-0 text-xs text-sys-text-secondary">· {room}</span>}
+          <span className="sr-only">, перейти до пари {next.lessonNumber}</span>
         </button>
       )}
 

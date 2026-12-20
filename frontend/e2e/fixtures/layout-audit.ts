@@ -6,15 +6,24 @@ export interface LayoutReport {
   offenders: string[];
   brokenWords: string[];
   cls: number;
+  clsSources: string[];
 }
 
 /** Ініціалізатор: накопичує Cumulative Layout Shift з першого кадру. */
 export const CLS_INIT_SCRIPT = `
   window.__e2eCls = 0;
+  window.__e2eClsSources = [];
   try {
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
-        if (!entry.hadRecentInput) window.__e2eCls += entry.value;
+        if (entry.hadRecentInput) continue;
+        window.__e2eCls += entry.value;
+        for (const src of entry.sources || []) {
+          const n = src.node;
+          if (!n || !n.tagName) continue;
+          const cls = typeof n.className === "string" ? n.className.trim().split(/\s+/).slice(0, 5).join(".") : "";
+          window.__e2eClsSources.push(Math.round(entry.value * 1000) / 1000 + " " + n.tagName.toLowerCase() + "." + cls + " «" + (n.textContent || "").trim().slice(0, 30) + "»");
+        }
       }
     }).observe({ type: "layout-shift", buffered: true });
   } catch (e) {}
@@ -90,6 +99,7 @@ export async function auditLayout(page: Page): Promise<LayoutReport> {
       offenders,
       brokenWords: Array.from(new Set(brokenWords)),
       cls: Math.round(((window as unknown as { __e2eCls?: number }).__e2eCls || 0) * 1000) / 1000,
+      clsSources: ((window as unknown as { __e2eClsSources?: string[] }).__e2eClsSources || []).slice(0, 8),
     };
   });
 }

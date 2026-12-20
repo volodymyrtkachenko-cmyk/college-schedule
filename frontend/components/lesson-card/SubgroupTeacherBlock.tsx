@@ -85,7 +85,8 @@ export function SubgroupTeacherBlock({
             : `${subNum} підгр. — показати лише цю підгрупу`;
           return (
             <div key={subNum} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-sys-text-secondary">
-              <div className="flex min-w-0 flex-[1_1_8rem] items-center gap-1.5">
+              {/* flex-wrap: довге прізвище (подвійне) переноситься під мітку підгрупи, а не рветься посеред слова. */}
+              <div className="flex min-w-0 flex-[1_1_8rem] flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <button
                   type="button"
                   onClick={(event) => {

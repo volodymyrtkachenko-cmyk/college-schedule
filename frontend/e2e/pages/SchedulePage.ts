@@ -40,7 +40,7 @@ export class SchedulePage {
   }
 
   lessonCard(subject: string): Locator {
-    return this.lessons.filter({ has: this.lessonTitle(subject) });
+    return this.lessons.filter({ has: this.page.getByRole("heading", { level: 3, name: subject, exact: true }) });
   }
 
   get pickerTrigger(): Locator {
@@ -69,8 +69,8 @@ export class SchedulePage {
 
   async switchToWeek() {
     if (this.isDesktop) {
-      await this.viewToggle.getByRole("button", { name: "Тиждень" }).click();
-      await expect(this.viewToggle.getByRole("button", { name: "Тиждень" })).toHaveAttribute("aria-pressed", "true");
+      await this.viewToggle.getByRole("button", { name: "Тиждень", exact: true }).click();
+      await expect(this.viewToggle.getByRole("button", { name: "Тиждень", exact: true })).toHaveAttribute("aria-pressed", "true");
     } else {
       await this.page.getByRole("banner").getByRole("button", { name: "Тиждень", exact: true }).click();
     }
@@ -78,8 +78,8 @@ export class SchedulePage {
 
   async switchToDay() {
     if (this.isDesktop) {
-      await this.viewToggle.getByRole("button", { name: "День" }).click();
-      await expect(this.viewToggle.getByRole("button", { name: "День" })).toHaveAttribute("aria-pressed", "true");
+      await this.viewToggle.getByRole("button", { name: "День", exact: true }).click();
+      await expect(this.viewToggle.getByRole("button", { name: "День", exact: true })).toHaveAttribute("aria-pressed", "true");
     } else {
       await this.page.getByRole("banner").getByRole("button", { name: "День", exact: true }).click();
     }
@@ -87,7 +87,7 @@ export class SchedulePage {
 
   private async isWeekView(): Promise<boolean> {
     if (!this.isDesktop) return false;
-    return (await this.viewToggle.getByRole("button", { name: "Тиждень" }).getAttribute("aria-pressed")) === "true";
+    return (await this.viewToggle.getByRole("button", { name: "Тиждень", exact: true }).getAttribute("aria-pressed")) === "true";
   }
 
   /** Наступний тиждень. На десктопі в денному вигляді стрілки тулбару гортають дні, тому беремо кнопку бічної панелі. */
