@@ -100,7 +100,7 @@ export function SchedulePageClient({
   ssrNowIso,
 }: SchedulePageClientProps) {
   const { resolvedTheme, toggleTheme } = useTheme();
-  const { isMounted, isDesktop, tier } = useViewportTier();
+  const { isMounted, isDesktop } = useViewportTier();
   useOfflineRefresh();
   const { settings, updateSetting } = useUserSettings();
   const reducedMotion = useReducedMotion();
@@ -525,7 +525,7 @@ export function SchedulePageClient({
             />
           )}
 
-          <main id="main-content" tabIndex={-1} data-viewport-tier={isMounted ? tier : "ssr"} className="vt-main-content schedule-home focus:outline-none">
+          <main id="main-content" tabIndex={-1} className="vt-main-content schedule-home focus:outline-none">
             {error && <div className="mx-auto max-w-3xl p-3">{hub}</div>}
           {/* Mobile Main Content (< 1024px) */}
           {showMobile && (
