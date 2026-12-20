@@ -1,4 +1,5 @@
 import withPWAInit from "@ducanh2912/next-pwa";
+import { runtimeCaching } from "./pwa/runtimeCaching.mjs";
 
 const withPwa = withPWAInit({
   dest: "public",
@@ -13,23 +14,7 @@ const withPwa = withPWAInit({
   workboxOptions: {
     navigationPreload: true,
     importScripts: ["/schedule-push.js"],
-    runtimeCaching: [
-      {
-        // These responses depend on credentials. Only the application can select the correct offline copy.
-        urlPattern: ({ url }) => /^\/api\/(?:schedule(?:-versions)?|classroom|push|auth|health|drafts|admin|users|metrics|ping)(?:\/|$)/.test(url.pathname),
-        handler: "NetworkOnly",
-      },
-      {
-        // Довідники груп/викладачів (публічні GET) змінюються рідко
-        urlPattern: ({ url }) => /^\/api\/(groups|teachers)(\/|$)/.test(url.pathname),
-        handler: "StaleWhileRevalidate",
-        options: {
-          cacheName: "api-directory",
-          expiration: { maxEntries: 20, maxAgeSeconds: 24 * 60 * 60 },
-          cacheableResponse: { statuses: [200] },
-        },
-      },
-    ],
+    runtimeCaching,
   },
   fallbacks: {
     document: "/~offline",

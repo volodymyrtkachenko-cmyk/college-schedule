@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isStaleChunkError, mayReloadForStaleChunk } from "../lib/pwa";
 
 const interval = 60 * 60 * 1000;
 
@@ -29,6 +30,24 @@ export function AppUpdate() {
       } catch { /* A failed check leaves the current offline copy usable. */ }
       finally { pending = false; }
     };
+    // After a deploy an old tab may request a chunk that no longer exists: reload once to the
+    // new build. If it happens again within a minute, offer the reload instead of looping.
+    const RELOAD_KEY = "app:stale-chunk-reload-at";
+    const recover = (reason: unknown) => {
+      if (!isStaleChunkError(reason) || !navigator.onLine) return;
+      let lastReload: number | null = null;
+      try { lastReload = Number(sessionStorage.getItem(RELOAD_KEY)) || null; } catch { /* private mode */ }
+      if (!mayReloadForStaleChunk(lastReload, Date.now())) {
+        setAvailable(true);
+        return;
+      }
+      try { sessionStorage.setItem(RELOAD_KEY, String(Date.now())); } catch { /* private mode */ }
+      window.location.reload();
+    };
+    const onError = (event: ErrorEvent) => recover(event.error ?? event.message);
+    const onRejection = (event: PromiseRejectionEvent) => recover(event.reason);
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
     // Navigation already checks for updates. Check again in long-lived tabs.
     last = Date.now();
     const timer = window.setInterval(check, interval);
@@ -41,6 +60,8 @@ export function AppUpdate() {
       workers.removeEventListener("controllerchange",change);
       document.removeEventListener("visibilitychange",check);
       window.removeEventListener("online",check);
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
     };
   }, []);
   if (!available) return null;

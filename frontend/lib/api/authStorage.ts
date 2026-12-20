@@ -88,6 +88,15 @@ export function clearStoredAdminSession(): void {
   } catch {}
 }
 
+export const PRIVATE_RUNTIME_CACHES = [
+  "api-directory",
+  "api-public",
+  "cross-origin",
+  "apis",
+  "api-schedule",
+  "api-classroom",
+] as const;
+
 export function purgePrivateClientCaches(): void {
   if (typeof window === "undefined") return;
   try {
@@ -107,8 +116,11 @@ export function purgePrivateClientCaches(): void {
   } catch {}
   try {
     if ("caches" in window && typeof window.caches?.delete === "function") {
-      void window.caches.delete("api-schedule").catch(() => {});
-      void window.caches.delete("api-classroom").catch(() => {});
+      // Keep in sync with PRIVATE_RUNTIME_CACHES in pwa/runtimeCaching.mjs. "cross-origin" and
+      // "apis" may still hold API answers stored by older service-worker versions.
+      for (const name of PRIVATE_RUNTIME_CACHES) {
+        void window.caches.delete(name).catch(() => {});
+      }
     }
   } catch {}
 }
