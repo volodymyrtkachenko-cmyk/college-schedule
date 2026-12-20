@@ -474,6 +474,10 @@ async def _complete_generation(
     async def _poll_progress():
         nonlocal last_solutions
         last_pct = 5
+        # Раніше прогрес писався в БД кожні 0,5 с (~600 комітів за 5-хвилинну генерацію).
+        # Тепер пишемо лише при зміні фази/відсотка/кількості рішень або раз на 5 с.
+        last_written: tuple | None = None
+        last_write_at = 0.0
         while not done_event.is_set():
             await asyncio.sleep(0.5)
             elapsed_cur = time.monotonic() - solve_started
@@ -490,6 +494,11 @@ async def _complete_generation(
                     pass
             last_pct = pct
             last_solutions = solutions
+            snapshot = (phase, pct, solutions)
+            now_mono = time.monotonic()
+            if snapshot == last_written and now_mono - last_write_at < 5.0:
+                continue
+            last_written, last_write_at = snapshot, now_mono
             try:
                 async with async_session_factory() as db:
                     d = await db.get(ScheduleDraft, draft_id)
@@ -605,7 +614,9 @@ async def _complete_generation(
                 )
                 for c_id, d, s in result.assignments
             ])
-            quality_report = solver.evaluate_quality(
+            # Оцінка якості — чисто CPU-робота; не блокуємо event loop вебсервера.
+            quality_report = await asyncio.to_thread(
+                solver.evaluate_quality,
                 curriculums,
                 constraints,
                 result.assignments,

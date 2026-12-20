@@ -64,7 +64,11 @@ export function formatRoom(room: string): string {
     .filter(Boolean)
     .join(" / ");
   const lower = clean.toLowerCase();
-  return ROOM_PREFIXES.some((prefix) => lower.startsWith(prefix)) ? clean : `ауд. ${clean}`;
+  if (!ROOM_PREFIXES.some((prefix) => lower.startsWith(prefix))) return `ауд. ${clean}`;
+  // Назви приміщень приходять з імпорту в різному регістрі
+  // («Спортивний комплекс» / «спортивний комплекс»), тож вирівнюємо першу літеру.
+  if (lower.startsWith("ауд") || lower.startsWith("каб")) return clean;
+  return clean.charAt(0).toLocaleUpperCase("uk-UA") + clean.slice(1);
 }
 
 export function formatRoomsList(rooms: string[]): string {

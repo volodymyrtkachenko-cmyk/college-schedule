@@ -346,7 +346,7 @@ def test_unknown_solver_status_is_reported_as_timeout(monkeypatch):
     assert result.status == "TIMEOUT"
     assert not result.ok
     assert FakeSolver.calls == S.FEASIBILITY_RESTARTS
-    assert FakeSolver.parameters.num_search_workers == 2
+    assert FakeSolver.parameters.num_workers == 2
     assert time_limits == pytest.approx([
         S.FEASIBILITY_TIME_FRACTION * S.FIRST_ATTEMPT_TIME_FRACTION,
         S.FEASIBILITY_TIME_FRACTION * (1 - S.FIRST_ATTEMPT_TIME_FRACTION),
