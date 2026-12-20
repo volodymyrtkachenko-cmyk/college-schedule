@@ -69,3 +69,10 @@ college-schedule/
 *.dump
 *.partial
 *.sql.gz
+
+# Playwright E2E
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/e2e/.tmp/
+*.sqlite3
