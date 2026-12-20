@@ -71,8 +71,10 @@ export const NowNextStrip = memo(function NowNextStrip({ day }: { day: ScheduleR
           <span className="shrink-0 font-semibold text-sys-text-secondary tabular-nums">
             {state.status === "before" ? "Перша" : "Далі"} о {formatClock(next.start)}
           </span>
-          <span className="min-w-0 truncate font-semibold text-sys-text-primary">{next.subject}</span>
-          {room && <span className="shrink-0 text-xs text-sys-text-secondary">· {room}</span>}
+          {/* Назва предмета має пріоритет: довга аудиторія («Лабораторія …») раніше була shrink-0,
+              витісняла предмет до нуля й вилазила за край смужки на 390px. */}
+          <span className="min-w-[40%] flex-1 truncate font-semibold text-sys-text-primary">{next.subject}</span>
+          {room && <span className="min-w-0 max-w-[45%] shrink truncate text-xs text-sys-text-secondary">· {room}</span>}
           <span className="sr-only">, перейти до пари {next.lessonNumber}</span>
         </button>
       )}
