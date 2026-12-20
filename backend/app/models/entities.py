@@ -116,15 +116,24 @@ class Schedule(Base):
         Index("ix_schedule_teacher_day", "teacher_id", "day_of_week"),
         Index("ix_schedule_second_teacher_day", "second_teacher_id", "day_of_week"),
         Index("ix_schedule_active_lookup", "version_id", "is_active", "day_of_week", "group_id"),
+        # Часткові індекси для активних записів (створені міграцією 20261117_audit_missing_indexes).
+        Index("ix_schedule_grp_ver_day_active", "group_id", "version_id", "day_of_week", "lesson_number",
+              postgresql_where=sa.text("is_active")),
+        Index("ix_schedule_t1_active", "teacher_id", "version_id", "day_of_week",
+              postgresql_where=sa.text("is_active")),
+        Index("ix_schedule_t2_active", "second_teacher_id", "version_id", "day_of_week",
+              postgresql_where=sa.text("is_active AND second_teacher_id IS NOT NULL")),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), index=True)
-    teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"), index=True)
-    second_teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"), nullable=True, index=True)
+    # Окремі індекси на teacher_id/second_teacher_id не потрібні: їх покривають
+    # ix_schedule_teacher_day / ix_schedule_second_teacher_day та часткові *_active.
+    teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"))
+    second_teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"), nullable=True)
     subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"), index=True)
     stream_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     day_of_week: Mapped[int] = mapped_column(Integer, index=True)
-    lesson_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    lesson_number: Mapped[int] = mapped_column(Integer, nullable=False)
     week_type: Mapped[str] = mapped_column(String(20), default="both")  # numerator, denominator, both
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_replacement: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -176,15 +185,20 @@ class ScheduleOverride(Base):
         Index("ix_override_date_group", "date", "group_id", "lesson_number"),
         Index("ix_override_teacher", "date", "teacher_id", "second_teacher_id"),
         Index("ix_override_group_moved", "group_id", "moved_to_date", "moved_to_lesson"),
+        Index("ix_override_teacher_date", "teacher_id", "date", postgresql_where=sa.text("teacher_id IS NOT NULL")),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     schedule_id: Mapped[Optional[int]] = mapped_column(ForeignKey("schedule.id", ondelete="SET NULL"), index=True)
-    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
+    # FK без ON DELETE — як у продакшн-схемі: видалення групи/викладача/предмета,
+    # на які ще посилаються заміни, має падати, а не мовчки стирати або обнуляти заміни.
+    # Код злиття дублікатів (curriculum_dedup) спершу перенаправляє посилання.
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", name="fk_schedule_override_group_id"), index=True)
     date: Mapped[date] = mapped_column(Date, index=True)
-    lesson_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id", ondelete="SET NULL"), index=True)
-    second_teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id", ondelete="SET NULL"), nullable=True, index=True)
-    subject_id: Mapped[Optional[int]] = mapped_column(ForeignKey("subjects.id", ondelete="SET NULL"), index=True)
+    lesson_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"))
+    second_teacher_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("teachers.id", name="fk_schedule_override_second_teacher_id"), nullable=True)
+    subject_id: Mapped[Optional[int]] = mapped_column(ForeignKey("subjects.id"))
     stream_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     room: Mapped[Optional[str]] = mapped_column(String(100))
     cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -233,7 +247,7 @@ class SchedulePeriodSlot(Base):
     teacher_id: Mapped[int] = mapped_column(ForeignKey("teachers.id"), index=True)
     second_teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"), nullable=True, index=True)
     day_of_week: Mapped[int] = mapped_column(Integer)
-    lesson_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    lesson_number: Mapped[int] = mapped_column(Integer, nullable=False)
     room_override: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     source: Mapped[str] = mapped_column(String(50), default="manual")
 
@@ -254,7 +268,10 @@ class ImportedScheduleChange(Base):
         UniqueConstraint("date", "group_id", "lesson_number", "version", name="uq_imported_schedule_change_cell_version"),
         CheckConstraint("kind IN ('substitution', 'cancelled')", name="ck_imported_schedule_change_kind"),
         CheckConstraint("lesson_number BETWEEN 1 AND 4", name="ck_imported_schedule_change_lesson"),
-        Index("ix_imported_change_group_date_pub", "group_id", "date", "is_published"),
+        # Часткові індекси опублікованих змін (див. 20261117_audit_missing_indexes).
+        Index("ix_imp_pub_cell_latest", "group_id", "date", "lesson_number", sa.desc("version"),
+              postgresql_where=sa.text("is_published")),
+        Index("ix_imp_pub_teacher_date", "teacher_id", "date", postgresql_where=sa.text("is_published")),
         Index("ix_imp_changes_lookup", "date", "is_published", "group_id", "lesson_number", sa.desc("version")),
         Index("ix_imp_changes_teacher", "date", "is_published", "teacher_id", "second_teacher_id"),
     )
@@ -266,10 +283,10 @@ class ImportedScheduleChange(Base):
     kind: Mapped[str] = mapped_column(String(20))
     change_type: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, default="substitution")
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
-    subject_id: Mapped[Optional[int]] = mapped_column(ForeignKey("subjects.id"), nullable=True, index=True)
-    teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"), nullable=True, index=True)
-    second_teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"), nullable=True, index=True)
-    lesson_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    subject_id: Mapped[Optional[int]] = mapped_column(ForeignKey("subjects.id"), nullable=True)
+    teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"), nullable=True)
+    second_teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id"), nullable=True)
+    lesson_number: Mapped[int] = mapped_column(Integer, nullable=False)
     room_override: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     manually_edited: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
@@ -415,7 +432,7 @@ class ScheduleSlot(Base):
     draft_id: Mapped[int] = mapped_column(ForeignKey("schedule_drafts.id", ondelete="CASCADE"), index=True)
     curriculum_id: Mapped[int] = mapped_column(ForeignKey("curriculums.id"), index=True)
     day_of_week: Mapped[int] = mapped_column(Integer)
-    lesson_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    lesson_number: Mapped[int] = mapped_column(Integer, nullable=False)
     week_type: Mapped[str] = mapped_column(String(20), default="both")
     room_override: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     is_substitution: Mapped[bool] = mapped_column(default=False)
@@ -435,6 +452,9 @@ class EntityAlias(Base):
 
 class SchedulePublication(Base):
     __tablename__ = "schedule_publications"
+    __table_args__ = (
+        Index("ix_schedule_publications_reverted_id", "is_reverted", "id"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     version_id: Mapped[Optional[int]] = mapped_column(ForeignKey("schedule_versions.id", ondelete="CASCADE"), nullable=True, index=True)
     actor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -478,17 +498,18 @@ class AcademicEvent(Base):
     __tablename__ = "schedule_events"
     __table_args__ = (
         Index("ix_schedule_events_group_date", "group_id", "event_date"),
+        Index("ix_events_teacher_date", "teacher_id", "event_date"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), nullable=False)
     subject_id: Mapped[Optional[int]] = mapped_column(ForeignKey("subjects.id", ondelete="SET NULL"), nullable=True, index=True)
-    teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id", ondelete="SET NULL"), nullable=True, index=True)
+    teacher_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teachers.id", ondelete="SET NULL"), nullable=True)
 
     title: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     custom_subject: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     event_type: Mapped[str] = mapped_column(String(32), default="exam", nullable=False)  # exam | consultation | credit | defense | general
-    event_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    event_date: Mapped[date] = mapped_column(Date, nullable=False)
     lesson_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     start_time: Mapped[str] = mapped_column(String(10), nullable=False, default="09:00")
     end_time: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
@@ -504,9 +525,10 @@ class GroupStudent(Base):
     __tablename__ = "group_students"
     __table_args__ = (
         UniqueConstraint("group_id", "classroom_user_id", name="uq_group_student_uid"),
+        Index("ix_group_students_lower_email", sa.text("lower(email)")),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
     classroom_user_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
@@ -519,8 +541,8 @@ class GroupStudent(Base):
 class ClassroomGroupBinding(Base):
     __tablename__ = "classroom_group_bindings"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), unique=True, nullable=False)
     course_id: Mapped[str] = mapped_column(String(64), nullable=False)
     course_name: Mapped[str] = mapped_column(String(200), nullable=False)
     refresh_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -536,9 +558,10 @@ class ClassroomCredential(Base):
     __table_args__ = (
         UniqueConstraint("group_id", "google_user_id", name="uq_classroom_cred_group_user"),
         Index("ix_classroom_cred_active_sync", "group_id", "is_active", "needs_relink"),
+        Index("ix_classroom_cred_lower_email", sa.text("lower(email)")),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
     google_user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     email: Mapped[Optional[str]] = mapped_column(String(150), nullable=True, index=True)
@@ -570,7 +593,7 @@ class ClassroomTaskBrief(Base):
         UniqueConstraint("group_id", "task_url", name="uq_classroom_task_brief_group_url"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
     task_url: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
     coursework_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
@@ -591,6 +614,10 @@ class ClassroomTaskBrief(Base):
 
 class DatedEdit(Base):
     __tablename__ = "dated_edits"
+    __table_args__ = (
+        # Останній запис по клітинці (/health/edits) та перевірка «новіших» правок при відкаті.
+        Index("ix_dated_edits_cell", "group_id", "date", "number", "id"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     operation: Mapped[str] = mapped_column(String(32), index=True)
     action: Mapped[str] = mapped_column(String(64))
