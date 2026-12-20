@@ -15,7 +15,7 @@ test("сторінка не порожніє після швидкої змін�
     const log: string[] = [];
     (window as unknown as { __tl: string[] }).__tl = log;
     const t0 = performance.now();
-    const stamp = (m: string) => log.push(`${Math.round(performance.now() - t0)} ${m} w=${innerWidth}x${innerHeight} d=${matchMedia("(min-width: 1024px)").matches} h3=${document.querySelectorAll("h3").length}`);
+    const stamp = (m: string) => log.push(`${Math.round(performance.now() - t0)} ${m} w=${innerWidth}x${innerHeight} d=${matchMedia("(min-width: 1024px)").matches} h3=${document.querySelectorAll("h3").length} tier=${document.querySelector("main")?.getAttribute("data-viewport-tier")}`);
     addEventListener("resize", () => stamp("resize"));
     matchMedia("(min-width: 1024px)").addEventListener("change", (e) => stamp(`mql-desktop ${e.matches}`));
     matchMedia("(max-width: 639px)").addEventListener("change", (e) => stamp(`mql-mobile ${e.matches}`));
@@ -26,6 +26,7 @@ test("сторінка не порожніє після швидкої змін�
         const n = document.querySelectorAll("h3").length;
         if (n !== last) { last = n; stamp("h3-change"); }
       }).observe(document.body, { childList: true, subtree: true });
+      new MutationObserver(() => stamp("tier-attr")).observe(document.body, { attributes: true, subtree: true, attributeFilter: ["data-viewport-tier"] });
     });
   });
   const schedule = new SchedulePage(page);

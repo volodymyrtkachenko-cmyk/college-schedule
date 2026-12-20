@@ -58,12 +58,13 @@ function initViewportListeners() {
   listenersInitialized = true;
   computeClientSnapshot();
 
+  // Сповіщаємо підписників завжди: React сам порівнює знімок із тим, що відрендерено
+  // (Object.is), і не перерендерює зайвого. Попередня перевірка prev !== next губила
+  // оновлення, коли currentSnapshot уже встиг оновитися через getSnapshot під час рендера
+  // на проміжній ширині — tier лишався «mobile» на широкому екрані, і сторінка ставала порожньою.
   const notify = () => {
-    const prev = currentSnapshot;
-    const next = computeClientSnapshot();
-    if (prev !== next) {
-      subscribers.forEach((cb) => cb());
-    }
+    computeClientSnapshot();
+    subscribers.forEach((cb) => cb());
   };
 
   const mqlMobile = window.matchMedia("(max-width: 639px)");
