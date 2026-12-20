@@ -123,6 +123,19 @@ async def list_drafts(
         u = await db.scalar(select(User).options(selectinload(User.allowed_groups)).where(User.id == current_user.id))
         allowed = {g.id for g in u.allowed_groups} if u else set()
         drafts = (await db.scalars(query)).all()
+        # Групи всіх згенерованих чернеток одним запитом (раніше — запит із
+        # підвантаженням усіх слотів на кожну чернетку, N+1).
+        generated_ids = [d.id for d in drafts if not (d.draft_type == "import" and d.data)]
+        groups_by_draft: dict[int, set[int]] = {}
+        if generated_ids:
+            rows = await db.execute(
+                select(ScheduleSlot.draft_id, Curriculum.group_id)
+                .join(Curriculum, Curriculum.id == ScheduleSlot.curriculum_id)
+                .where(ScheduleSlot.draft_id.in_(generated_ids))
+                .distinct()
+            )
+            for draft_id, group_id in rows:
+                groups_by_draft.setdefault(draft_id, set()).add(group_id)
         visible = []
         for d in drafts:
             draft_groups = set()
@@ -132,8 +145,7 @@ async def list_drafts(
                 for field in ("substitutions", "cancelled"):
                     draft_groups.update(int(item["group_id"]) for item in d.data.get(field, []) if item.get("group_id"))
             else:
-                slots = (await db.scalars(select(ScheduleSlot).where(ScheduleSlot.draft_id == d.id).options(selectinload(ScheduleSlot.curriculum)))).all()
-                draft_groups = {s.curriculum.group_id for s in slots if s.curriculum}
+                draft_groups = groups_by_draft.get(d.id, set())
             if draft_groups and draft_groups.issubset(allowed):
                 visible.append(d)
         return visible
