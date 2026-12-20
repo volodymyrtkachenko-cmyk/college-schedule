@@ -5,22 +5,36 @@ on:
     paths:
       - 'backend/**'
       - 'frontend/**'
+      - 'load_tests/**'
       - '.github/workflows/ci.yml'
+      - '.github/scripts/**'
   pull_request:
     branches: [main]
     paths:
       - 'backend/**'
       - 'frontend/**'
+      - 'load_tests/**'
       - '.github/workflows/ci.yml'
+      - '.github/scripts/**'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ci-verification-${{ github.ref }}
-  cancel-in-progress: false
+  # Never cancel a run on main: its deploy job must not be interrupted half-way.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: '3.12'
+  NODE_VERSION: '22'
+  NEXT_TELEMETRY_DISABLED: '1'
+  K6_NO_USAGE_REPORT: 'true'
+
 jobs:
-  verify:
-    name: Backend, PostgreSQL migration and frontend checks
+  backend:
+    name: Backend · ruff, pip-audit, pytest + coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18
@@ -40,30 +54,221 @@ jobs:
       TEST_POSTGRES_URL: postgresql+psycopg://college_schedule:isolated-ci-only@localhost:5432/college_schedule_test
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - run: pip install -r backend/requirements.txt
-      - run: pytest -q
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt ruff pytest-cov pip-audit
+      - name: Lint (ruff, rules in backend/ruff.toml)
         working-directory: backend
+        run: ruff check --output-format=github .
+      - name: Dependency vulnerabilities (pip-audit)
+        # Blocks pull requests. On main it only reports, so a CVE published overnight
+        # in an unchanged dependency cannot block an urgent hotfix deploy.
+        continue-on-error: ${{ github.event_name == 'push' }}
+        run: pip-audit -r backend/requirements.txt --progress-spinner off
+      - name: Tests with coverage
+        working-directory: backend
+        run: |
+          set -o pipefail
+          pytest -q --cov=app --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered \
+            | tee "$RUNNER_TEMP/pytest.txt"
+          {
+            echo '### Backend tests and coverage'
+            echo '```'
+            grep -E '^TOTAL' "$RUNNER_TEMP/pytest.txt" || true
+            tail -n 1 "$RUNNER_TEMP/pytest.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Verify backup and restore with synthetic data only
         timeout-minutes: 4
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           python backend/scripts/db_backup.py --self-test
+
+  frontend:
+    name: Frontend · lint, tsc, unit, contrast, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: college_schedule
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: college_schedule_build
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U college_schedule -d college_schedule_build"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg://college_schedule:isolated-ci-only@localhost:5432/college_schedule_build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
-      - run: npm run typecheck && npm test && npm run check:contrast
+      - name: Lint
         working-directory: frontend
+        run: npm run lint
+      - name: Typecheck
+        working-directory: frontend
+        run: npm run typecheck
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
+      - name: WCAG AA contrast
+        working-directory: frontend
+        run: npm run check:contrast
+      # `next build` prerenders the sitemap and group pages from the API and refuses an empty
+      # sitemap on purpose, so the build gets its own seeded backend (no production calls).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: Start isolated backend for the build
+        run: .github/scripts/start-ci-backend.sh
+      - name: Production build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+          NEXT_PUBLIC_SITE_URL: https://rozklad-dfkr.pp.ua
+        run: npm run build
+      - name: PWA artefacts exist (service worker, offline fallback, manifest)
+        working-directory: frontend
+        run: |
+          test -s public/sw.js
+          grep -q '~offline' public/sw.js
+          test -s .next/server/app/manifest.webmanifest.body
+
+  load-smoke:
+    name: Load smoke · k6 against a CI backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: college_schedule
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: college_schedule_load
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U college_schedule -d college_schedule_load"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg://college_schedule:isolated-ci-only@localhost:5432/college_schedule_load
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: Start isolated backend
+        run: .github/scripts/start-ci-backend.sh
+      - uses: grafana/setup-k6-action@v1
+      - name: Student read smoke (SLA p95 < 500 ms, errors < 1 %)
+        run: k6 run -e BASE_URL=http://127.0.0.1:8000 -e PROFILE=smoke --summary-export "$RUNNER_TEMP/k6-smoke.json" load_tests/k6/student-read.js
+      - name: Admin rate limiter holds
+        run: k6 run -e BASE_URL=http://127.0.0.1:8000 load_tests/k6/admin-ratelimit.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6-smoke-summary
+          path: ${{ runner.temp }}/k6-smoke.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  secrets:
+    name: Secret scan · new commits only
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Scans only the commits of this push/PR. Old history still holds a leaked password
+      # (see the December 2026 security report): rotation, not this check, makes it harmless.
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
+
+  e2e:
+    name: E2E · Playwright (when present)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Turns itself on once frontend/playwright.config.ts is in the repository. If the suite
+      # brings its own workflow (.github/workflows/e2e.yml) this job stays out of the way.
+      - name: Detect Playwright suite
+        id: detect
+        run: |
+          if [ -f frontend/playwright.config.ts ] && [ ! -f .github/workflows/e2e.yml ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Playwright suite absent or handled by e2e.yml: skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.detect.outputs.run == 'true'
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - if: steps.detect.outputs.run == 'true'
+        run: pip install -r backend/requirements.txt
+      - uses: actions/setup-node@v4
+        if: steps.detect.outputs.run == 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - if: steps.detect.outputs.run == 'true'
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.detect.outputs.run == 'true'
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 14
+          if-no-files-found: ignore
 
   deploy-heroku:
     name: Deploy to Heroku
-    needs: verify
+    needs: [backend, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
