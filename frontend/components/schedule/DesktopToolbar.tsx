@@ -186,7 +186,13 @@ export function DesktopToolbar({
           <button
             type="button"
             onClick={onOpenContextModal}
-            aria-label="Обрати групу або викладача"
+            aria-haspopup="dialog"
+            // Доступне імʼя починається з видимого тексту (WCAG 2.5.3 «Label in Name») і називає поточний вибір.
+            aria-label={
+              currentName
+                ? `${mode === "student" ? "Група" : "Викладач"}: ${currentName} — змінити групу або викладача`
+                : "Обрати групу або викладача"
+            }
             className="flex h-9 items-center gap-1.5 rounded-xl border border-sys-border bg-sys-bg/80 px-2.5 xl:px-3 text-xs xl:text-sm font-medium text-sys-text-primary hover:border-sys-accent/60 hover:bg-sys-bg transition-colors duration-fast ease-smooth truncate min-w-0 max-w-[190px] xl:max-w-[260px] focus:outline-none focus:ring-2 focus:ring-sys-accent cursor-pointer"
           >
             <span className="text-sys-text-muted shrink-0">

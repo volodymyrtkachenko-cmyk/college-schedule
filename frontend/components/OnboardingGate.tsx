@@ -8,13 +8,17 @@ import { toTeacherSlug } from "../lib/slug";
 import { isScheduleRoutePath } from "../lib/useMobileNav";
 import { useOnboardingStatus } from "../lib/useOnboardingStatus";
 import { WelcomeScreen } from "./WelcomeScreen";
+import { useIsNotFound } from "./navigation/NotFoundMarker";
 
 export function OnboardingGate({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { isMounted, isOnboarded, isExempt, pathname, markOnboarded } = useOnboardingStatus();
 
   const isScheduleRoute = isScheduleRoutePath(pathname);
-  const needsGlobalGate = isMounted && !isOnboarded && !isExempt && !isScheduleRoute;
+  // Сторінка 404 має бути видна й новому відвідувачу: раніше вітальний екран
+  // перекривав її, і людина за застарілим посиланням не бачила, що сталося.
+  const isNotFound = useIsNotFound();
+  const needsGlobalGate = isMounted && !isOnboarded && !isExempt && !isScheduleRoute && !isNotFound;
 
   const backdropRef = useRef<HTMLDivElement>(null);
   const directoryRequestedRef = useRef(false);

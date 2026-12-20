@@ -17,6 +17,11 @@ import {
 
 export const revalidate = 60; // Оновлення кожну хвилину (ISR)
 
+const NOT_FOUND_METADATA: Metadata = {
+  title: "Сторінку не знайдено",
+  robots: { index: false, follow: true },
+};
+
 function safeDecodeSegment(raw: string): string {
   let decoded = raw || "";
   for (let i = 0; i < 2; i++) {
@@ -50,6 +55,12 @@ export async function generateMetadata({
       g.name.toLowerCase() === rawCode.toLowerCase() ||
       encodeURIComponent(g.name).toLowerCase() === (params.code || "").toLowerCase()
   );
+
+  // Довідник завантажився, але такої групи немає: сторінка віддасть 404,
+  // тож заголовок вкладки й robots мають відповідати not-found.tsx, а не «Розклад групи …».
+  if (!group && groups.length > 0) {
+    return NOT_FOUND_METADATA;
+  }
 
   if (!group) {
     const fallbackUrl = `${SITE_URL}/group/${encodeURIComponent(rawCode)}`;

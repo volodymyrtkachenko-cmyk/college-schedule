@@ -73,7 +73,13 @@ export function MobileChrome({
           <button
             type="button"
             onClick={onOpenContextModal}
-            aria-label="Обрати групу або викладача"
+            aria-haspopup="dialog"
+            // Доступне імʼя починається з видимого тексту (WCAG 2.5.3 «Label in Name») і називає поточний вибір.
+            aria-label={
+              currentName
+                ? `${mode === "student" ? "Група" : "Викладач"}: ${currentName} — змінити групу або викладача`
+                : "Обрати групу або викладача"
+            }
             className={`flex min-h-[44px] h-11 sm:h-10 items-center gap-1 rounded-xl hover:bg-sys-bg px-1 text-[13px] font-bold text-sys-text-primary hover:border-sys-accent/60 active:scale-95 transition-colors duration-fast ease-smooth truncate shrink-0 ${
               mode === "teacher" && !isTeacherUnlocked
                 ? "max-w-[96px] min-[390px]:max-w-[116px] sm:max-w-[175px]"
@@ -129,7 +135,7 @@ export function MobileChrome({
               <button
                 type="button"
                 onClick={onOpenDatePicker}
-                aria-label="Обрати дату в календарі"
+                aria-label={compactWeekRange ? `${compactWeekRange} — обрати дату в календарі` : "Обрати дату в календарі"}
                 title="Відкрити календар для вибору дати"
                 className="flex items-center justify-center gap-1 min-h-6 px-1 sm:px-1.5 py-0.5 rounded-lg hover:bg-sys-bg text-center truncate min-w-0 max-w-[140px] sm:max-w-[185px] transition-colors active:scale-95 cursor-pointer"
               >
