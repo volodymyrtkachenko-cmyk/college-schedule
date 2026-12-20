@@ -343,3 +343,10 @@ async def test_xss_payload_in_public_json_is_returned_as_data_not_markup(audit_c
     assert response.headers["content-type"].startswith("application/json")
     assert response.headers["x-content-type-options"] == "nosniff"
     assert any(row["name"] == '<img src=x onerror=alert(1)>' for row in response.json())
+
+
+def test_admin_access_token_is_short_lived_by_default():
+    from app.config import Settings
+    fresh = Settings(_env_file=None, access_token_expire_minutes=Settings.model_fields["access_token_expire_minutes"].default)
+    assert fresh.access_token_expire_minutes <= 60
+    assert fresh.refresh_token_expire_days >= 30  # the session itself still lasts, via rotation

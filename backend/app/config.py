@@ -28,7 +28,9 @@ class Settings(BaseSettings):
     # Stable only for local development; deployments must override this.
     jwt_secret_key: str = DEFAULT_DEV_JWT_SECRET
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 43200  # 30 days persistent admin session
+    # Short-lived access token; the 60-day refresh token (HttpOnly cookie + rotation with reuse
+    # detection) keeps the admin signed in. A stolen access token is useful for one hour, not 30 days.
+    access_token_expire_minutes: int = 60
     refresh_token_expire_days: int = 60       # 60 days refresh window
     auth_cookie_secure: bool = False
     auth_cookie_name: str = "college_schedule_refresh"
