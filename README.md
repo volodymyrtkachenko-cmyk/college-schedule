@@ -154,6 +154,11 @@ python3 backend/scripts/db_backup.py --dir /data/backups
 
 ## 📖 Додаткова документація
 
+- [Технічна документація: зміст (docs/README.md)](docs/README.md)
+- [Архітектура системи з діаграмами (docs/ARCHITECTURE.md)](docs/ARCHITECTURE.md)
+- [Довідник API (docs/API.md)](docs/API.md)
+- [Математична модель генератора CP-SAT (docs/CP-SAT.md)](docs/CP-SAT.md)
+- [Запуск, тести, деплой і довідники (docs/DEVELOPMENT.md)](docs/DEVELOPMENT.md)
 - [Архітектура та бізнес-правила проєкту (GEMINI.md)](GEMINI.md)
 - [Посібник адміністратора та диспетчера (docs/ADMIN_GUIDE.md)](docs/ADMIN_GUIDE.md)
 - [Функції застосунку для студентів (docs/student-features.md)](docs/student-features.md)
