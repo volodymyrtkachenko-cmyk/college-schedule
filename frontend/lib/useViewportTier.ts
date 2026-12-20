@@ -77,6 +77,14 @@ function initViewportListeners() {
   mqlDesktop.addEventListener("change", notify);
   mqlPointer.addEventListener("change", notify);
   mqlReduced.addEventListener("change", notify);
+  // Страховка: подія "change" у matchMedia приходить лише на кроці рендерингу, і коли ширина
+  // встигає змінитися туди-назад між кадрами (швидке звуження/розширення вікна, зміна
+  // емуляції, повернення сторінки з bfcache), остання зміна губилася: tier лишався «mobile»
+  // на широкому екрані, і сторінка ставала порожньою (мобільний блок прихований CSS-ом,
+  // десктопний — не змонтований). computeClientSnapshot повертає той самий об'єкт, якщо
+  // tier не змінився, тож зайвих рендерів немає.
+  window.addEventListener("resize", notify, { passive: true });
+  window.addEventListener("pageshow", notify);
 }
 
 function subscribe(callback: () => void): () => void {

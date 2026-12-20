@@ -1,61 +1,28 @@
-// ТИМЧАСОВА діагностика: чому сторінка стає порожньою після знімка екрана на наступному тижні.
 import { test, expect } from "../fixtures/test";
 import { SUBJECTS } from "../fixtures/data";
 import { SchedulePage } from "../pages/SchedulePage";
 
-test("diag: порожня сторінка після знімка", async ({ page }, testInfo) => {
-  test.skip(page.viewportSize()!.width < 1024);
+/**
+ * Регресія: на 1024/1440 після переходу на наступний тиждень повний знімок екрана
+ * (Playwright на мить змінює розмір в'юпорту) робив сторінку порожньою. Причина — useViewportTier
+ * пропускав останню зміну ширини, лишався в «mobile» на широкому екрані: мобільний блок прихований
+ * CSS-ом, десктопний не змонтований. Те саме могло статися при швидкій зміні розміру вікна.
+ */
+test("сторінка не порожніє після швидкої зміни розміру в'юпорту", async ({ page }, testInfo) => {
+  test.skip(page.viewportSize()!.width < 1024, "Сценарій десктопний.");
   const schedule = new SchedulePage(page);
   await schedule.gotoGroup("85");
   await schedule.switchToWeek();
   await schedule.nextWeek();
   await expect(schedule.lessonTitle(SUBJECTS.denominatorOnly)).toBeVisible();
   await page.waitForTimeout(700);
-  const dump = (label: string) =>
-    page.evaluate((label) => {
-      const anims = document.getAnimations().map((a) => {
-        const eff = a.effect as KeyframeEffect | null;
-        const t = eff?.target as Element | null;
-        return `${(a as CSSAnimation).animationName ?? a.constructor.name}|${a.playState}|${eff?.pseudoElement ?? ""}|${t ? t.tagName + "." + String(t.className).slice(0, 60) : ""}`;
-      });
-      const h = page_heading();
-      function page_heading() {
-        const el = document.querySelector("main h3");
-        const chain: string[] = [];
-        for (let n: Element | null = el; n; n = n.parentElement) {
-          const cs = getComputedStyle(n);
-          if (cs.display === "none" || cs.visibility !== "visible" || cs.opacity !== "1" || cs.contentVisibility !== "visible")
-            chain.push(`${n.tagName}.${String(n.className).slice(0, 80)} d=${cs.display} v=${cs.visibility} o=${cs.opacity} cv=${cs.contentVisibility}`);
-        }
-        return { found: Boolean(el), chain };
-      }
-      return {
-        label,
-        text: document.body.innerText.slice(0, 200),
-        len: document.body.innerText.length,
-        html: { ...document.documentElement.dataset, cls: document.documentElement.className },
-        anims,
-        h,
-        mainCount: document.querySelectorAll("main").length,
-        h3: document.querySelectorAll("h3").length,
-      };
-    }, label);
-  console.log("[diag-blank]", JSON.stringify(await dump("before")));
-  await page.screenshot({ path: testInfo.outputPath("a.png"), fullPage: true, animations: "disabled" });
-  console.log("[diag-blank]", JSON.stringify(await dump("after-disabled")));
-  await page.waitForTimeout(500);
-  console.log("[diag-blank]", JSON.stringify(await dump("after-500ms")));
-});
+  const textLength = () => page.evaluate(() => document.body.innerText.length);
+  const before = await textLength();
 
-test("diag: знімок без вимкнення анімацій", async ({ page }, testInfo) => {
-  test.skip(page.viewportSize()!.width < 1024);
-  const schedule = new SchedulePage(page);
-  await schedule.gotoGroup("85");
-  await schedule.switchToWeek();
-  await schedule.nextWeek();
-  await expect(schedule.lessonTitle(SUBJECTS.denominatorOnly)).toBeVisible();
-  await page.waitForTimeout(700);
-  await page.screenshot({ path: testInfo.outputPath("b.png"), fullPage: true });
-  await page.waitForTimeout(300);
-  console.log("[diag-blank] allow-animations len=", await page.evaluate(() => document.body.innerText.length));
+  await page.screenshot({ path: testInfo.outputPath("full.png"), fullPage: true });
+  await page.waitForTimeout(500);
+  const after = await textLength();
+  console.log(`[viewport-regression] ${testInfo.project.name} before=${before} after=${after}`);
+  expect(after, "текст розкладу лишається на сторінці").toBeGreaterThan(before * 0.8);
+  await expect(page.locator(".desktop-week-grid")).toBeVisible();
 });
