@@ -43,14 +43,30 @@ def pg_env(connection):
 
 
 def counts(conn):
+    """Кількість рядків і MD5 вмісту кожної таблиці.
+
+    Раніше порівнювалась лише кількість рядків: відновлення з пошкодженими значеннями
+    проходило перевірку. Тепер звіряється й вміст (рядки в канонічному порядку).
+    """
     tables = conn.execute("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename").fetchall()
     if not tables:
         raise ValueError("Empty public schema")
-    return {name: conn.execute(sql.SQL("SELECT count(*) FROM public.{}").format(
-        sql.Identifier(name))).fetchone()[0] for name, in tables}
+    conn.execute("SET TimeZone = 'UTC'")
+    return {name: tuple(conn.execute(sql.SQL(
+        "SELECT count(*), md5(coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), '')) FROM public.{} t"
+    ).format(sql.Identifier(name))).fetchone()) for name, in tables}
 
 
-def create_backup(directory, source):
+def prune(directory, keep):
+    """Лишає `keep` найновіших архівів (0 — не видаляти нічого)."""
+    files = sorted(directory.glob("schedule-*.dump"))
+    removed = files[:-keep] if keep > 0 else []
+    for path in removed:
+        path.unlink()
+    return removed
+
+
+def create_backup(directory, source, keep=0):
     env = pg_env(source)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -69,13 +85,17 @@ def create_backup(directory, source):
                 if counts(db) != expected:
                     raise ValueError("Restore mismatch")
         os.link(tmp.name, final)
-    print(f"Verified restore ({len(expected)} tables) · {final.name}")
+    removed = prune(directory, keep)
+    print(f"Verified restore ({len(expected)} tables, rows and content) · {final.name}"
+          + (f" · removed {len(removed)} old" if removed else ""))
+    return final
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dir", type=Path, default=Path("/data/backups"))
     parser.add_argument("--self-test", action="store_true", help="Use only disposable clusters and mock data")
+    parser.add_argument("--keep", type=int, default=14, help="How many newest archives to keep (0 = keep all)")
     args = parser.parse_args()
     # Never inherit libpq overrides (especially PGHOSTADDR) for the test cluster.
     for key in list(os.environ):
@@ -93,7 +113,7 @@ if __name__ == "__main__":
                 create_backup(Path(directory), source)
         else:
             url = os.environ.pop("DATABASE_URL").replace("postgresql+psycopg://", "postgresql://", 1)
-            create_backup(args.dir, conninfo_to_dict(url))
+            create_backup(args.dir, conninfo_to_dict(url), keep=args.keep)
     except Exception as exc:
         if args.self_test:
             raise
