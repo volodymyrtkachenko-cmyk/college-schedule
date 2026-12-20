@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.observability import get_request_id, job_context
 from app.core.time import KYIV_TZ
 from app.database import async_session_factory, engine
 from app.models import (
@@ -51,14 +52,18 @@ async def run_background_sync_task(
     force: bool = False,
     user_triggered: bool = False,
 ) -> None:
-    """Неблокуюча фонова задача синхронізації у власній сесії БД."""
-    async with async_session_factory() as db:
-        await trigger_background_sync_if_needed(
-            db,
-            group_id,
-            force=force,
-            user_triggered=user_triggered,
-        )
+    """Неблокуюча фонова задача синхронізації у власній сесії БД.
+
+    Зберігає request_id запиту, що її запустив: логи синку можна знайти за ним.
+    """
+    with job_context("classroom_sync_on_demand", correlation_id=get_request_id()):
+        async with async_session_factory() as db:
+            await trigger_background_sync_if_needed(
+                db,
+                group_id,
+                force=force,
+                user_triggered=user_triggered,
+            )
 
 
 # Classroom background synchronization timings:
@@ -289,9 +294,24 @@ async def trigger_background_sync_if_needed(
             any_synced = False
             effective_max = len(active_creds) if force else max(1, max_accounts)
 
+            # Транзакційна межа = один акаунт. Фіксуємо відновлені записи й закриваємо
+            # читальну транзакцію до мережевих запитів: інакше транзакція (і блокування
+            # рядків приміток) жила б весь час, поки йдуть HTTP-запити до Google.
+            await db.commit()
+            needs_reload = False
+
             for cred in active_creds:
                 if synced_count >= effective_max:
                     break
+                if needs_reload:
+                    # Після rollback усі ORM-об'єкти прострочені; в async-сесії їх треба
+                    # перечитати явно, інакше доступ до атрибутів кине MissingGreenlet.
+                    await db.refresh(group)
+                    if binding is not None:
+                        await db.refresh(binding)
+                    await db.refresh(cred)
+                    if not cred.is_active or getattr(cred, "needs_relink", False):
+                        continue
 
                 fresh_token, err_msg, status_code = await classroom_tokens._refresh_google_token_detailed(cred.refresh_token)
                 if not fresh_token:
@@ -310,7 +330,7 @@ async def trigger_background_sync_if_needed(
                         cred.next_attempt_at = None
                     else:
                         _apply_credential_backoff(cred, err_msg or f"refresh_failed_{status_code}", now)
-                    await db.flush()
+                    await db.commit()
                     continue
 
                 # Auto-upgrade token in DB if it was decrypted via an older or legacy key
@@ -379,7 +399,7 @@ async def trigger_background_sync_if_needed(
                         )
                 except Exception as req_exc:
                     _apply_credential_backoff(cred, f"network_error: {req_exc}", now)
-                    await db.flush()
+                    await db.commit()
                     continue
 
                 if classroom_tokens._is_permanent_courses_error(courses_resp.status_code, courses_resp.text):
@@ -388,7 +408,7 @@ async def trigger_background_sync_if_needed(
                     cred.fail_count = (cred.fail_count or 0) + 1
                     cred.last_error = f"needs_relink: courses_error_{courses_resp.status_code}"
                     cred.next_attempt_at = None
-                    await db.flush()
+                    await db.commit()
                     continue
                 if courses_resp.status_code in (401, 403, 429):
                     _apply_credential_backoff(
@@ -396,7 +416,7 @@ async def trigger_background_sync_if_needed(
                         f"courses_http_{courses_resp.status_code}",
                         now,
                     )
-                    await db.flush()
+                    await db.commit()
                     continue
                 if courses_resp.status_code != 200:
                     _apply_credential_backoff(
@@ -404,20 +424,40 @@ async def trigger_background_sync_if_needed(
                         f"courses_http_{courses_resp.status_code}",
                         now,
                     )
-                    await db.flush()
+                    await db.commit()
                     continue
 
                 courses = courses_resp.json().get("courses", [])
                 was_unskipped = len(seen_course_ids) == 0
-                sync_res = await classroom_sync.perform_course_sync(
-                    db,
-                    group,
-                    courses,
-                    fresh_token,
-                    group_course_id=binding.course_id if binding else None,
-                    skip_course_ids=seen_course_ids,
-                    force=force,
-                )
+                cred_id = cred.id
+                try:
+                    sync_res = await classroom_sync.perform_course_sync(
+                        db,
+                        group,
+                        courses,
+                        fresh_token,
+                        group_course_id=binding.course_id if binding else None,
+                        skip_course_ids=seen_course_ids,
+                        force=force,
+                    )
+                except Exception as acc_exc:
+                    # Частковий збій синку одного акаунта: відкочуємо лише його незафіксовані
+                    # зміни (примітки/ДЗ, записані наполовину). Попередні акаунти вже зафіксовані.
+                    await db.rollback()
+                    needs_reload = True
+                    await db.refresh(group)
+                    if binding is not None:
+                        await db.refresh(binding)
+                    await db.refresh(cred)
+                    _apply_credential_backoff(cred, f"sync_error: {type(acc_exc).__name__}", now)
+                    await db.commit()
+                    logger.warning(
+                        "Classroom sync group_id=%s credential_id=%s failed, rolled back this account only: %s",
+                        group_id,
+                        cred_id,
+                        _sanitize_error_msg(str(acc_exc)),
+                    )
+                    continue
                 for cid in sync_res.get("deduplicable_course_ids", sync_res.get("synced_course_ids", [])):
                     seen_course_ids.add(str(cid))
 
@@ -442,7 +482,9 @@ async def trigger_background_sync_if_needed(
                     cred.id,
                     len(courses),
                 )
-                await db.flush()
+                # Фіксуємо акаунт одразу: наступний акаунт не зможе відкотити цей результат,
+                # а блокування рядків не триматимуться під час його мережевих запитів.
+                await db.commit()
 
             if any_synced:
                 if binding:
@@ -713,12 +755,14 @@ async def classroom_auto_sync_loop() -> None:
             # Щоденна перевірка здоров'я токенів о 06:00 ранку
             if now_k.hour == 6 and last_health_check_date != now_k.date():
                 try:
-                    await perform_daily_credentials_health_check()
+                    with job_context("classroom_health_check"):
+                        await perform_daily_credentials_health_check()
                 except Exception as hc_err:
                     logger.warning(f"Classroom health check error: {hc_err}")
                 last_health_check_date = now_k.date()
 
-            await sync_all_connected_groups_once(force=first_cycle)
+            with job_context("classroom_sync"):
+                await sync_all_connected_groups_once(force=first_cycle)
             first_cycle = False
         except asyncio.CancelledError:
             break
