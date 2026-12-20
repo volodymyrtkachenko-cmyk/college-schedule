@@ -79,12 +79,14 @@ export function SubgroupTeacherBlock({
           const subNum = idx === 0 ? 1 : 2;
           const ownMeeting = teacherMeetings[idx];
           const ownRoom = subgroupRooms[idx];
+          // Імʼя кнопки починається з видимого тексту «N підгр.» (WCAG 2.5.3 «Label in Name»).
           const label = isSingleSubgroupShown
-            ? `Ваша підгрупа ${subNum} (натисніть, щоб показати обидві)`
-            : `Обрати ${subNum} підгрупу`;
+            ? `${subNum} підгр. — ваша підгрупа, натисніть, щоб показати обидві`
+            : `${subNum} підгр. — показати лише цю підгрупу`;
           return (
             <div key={subNum} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-sys-text-secondary">
-              <div className="flex min-w-0 flex-[1_1_8rem] items-center gap-1.5">
+              {/* flex-wrap: довге прізвище (подвійне) переноситься під мітку підгрупи, а не рветься посеред слова. */}
+              <div className="flex min-w-0 flex-[1_1_8rem] flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <button
                   type="button"
                   onClick={(event) => {
@@ -196,7 +198,7 @@ export function SubgroupTeacherBlock({
                   e.stopPropagation();
                   onQuickJump(item.target);
                 }}
-                className="font-medium text-sys-text-secondary no-underline underline-offset-2 hover:text-sys-accent hover:underline focus:outline-none"
+                className="text-left font-medium text-sys-text-secondary no-underline underline-offset-2 hover:text-sys-accent hover:underline focus:outline-none"
               >
                 {item.displayName}
               </button>

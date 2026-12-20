@@ -653,21 +653,23 @@ export const LessonCard = memo(function LessonCard({
       )}
 
       {!isDay && (
-        <div className="flex items-stretch gap-2.5 sm:gap-3 h-full">
+        // На 1024–1279px колонки сітки вузькі (~185px): колонка часу забирала третину ширини,
+        // і назви предметів/прізвища рвались посеред слова. Там номер і час ідуть рядком над назвою.
+        <div className="flex items-stretch gap-2.5 sm:gap-3 h-full lg:max-xl:flex-col lg:max-xl:gap-1.5">
           {!hideTimeColumn && (
-            <div className="ui-mono-slot flex w-11 sm:w-12 shrink-0 flex-col text-left">
+            <div className="ui-mono-slot flex w-11 sm:w-12 shrink-0 flex-col text-left lg:max-xl:w-auto lg:max-xl:flex-row lg:max-xl:items-baseline lg:max-xl:gap-2">
               <div className="flex items-center gap-1.5">
                 <span className={`text-lg sm:text-xl font-bold leading-none transition-colors ${isLive ? "text-sys-accent font-black" : "text-sys-text-primary"}`}>
                   {lesson.lesson_number}
                 </span>
               </div>
-              <span className="text-xs sm:text-xs font-semibold text-sys-text-secondary mt-1 whitespace-nowrap">
+              <span className="text-xs sm:text-xs font-semibold text-sys-text-secondary mt-1 lg:max-xl:mt-0 whitespace-nowrap">
                 {startT}
               </span>
               {isLive && (
                 <span
                   title={`Триває пара · ${progressPercent}%`}
-                  className="mt-1 inline-flex items-center rounded-md border border-sys-accent/25 bg-sys-accent/10 px-1.5 py-0.5 text-[10px] font-semibold text-sys-accent whitespace-nowrap self-start"
+                  className="mt-1 lg:max-xl:mt-0 lg:max-xl:ml-auto inline-flex items-center rounded-md border border-sys-accent/25 bg-sys-accent/10 px-1.5 py-0.5 text-[10px] font-semibold text-sys-accent whitespace-nowrap self-start"
                 >
                   {remainingMin} хв
                 </span>

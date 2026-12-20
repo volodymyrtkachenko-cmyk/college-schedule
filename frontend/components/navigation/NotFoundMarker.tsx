@@ -1,11 +1,15 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { isNotFoundActive, setNotFoundActive, subscribeNotFound } from "../../lib/notFoundState";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 /** Позначає, що відкрита сторінка 404, поки компонент змонтований. */
 export function NotFoundMarker() {
-  useEffect(() => {
+  // Layout-ефект дочірнього компонента спрацьовує раніше за ефекти OnboardingGate,
+  // тож вітальний екран не встигає блимнути поверх 404.
+  useIsomorphicLayoutEffect(() => {
     setNotFoundActive(true);
     return () => setNotFoundActive(false);
   }, []);

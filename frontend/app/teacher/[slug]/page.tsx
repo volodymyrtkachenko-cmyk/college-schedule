@@ -43,6 +43,11 @@ export async function generateMetadata({
   const { teachers } = await fetchDirectoryForSsr();
   const teacher = findTeacherBySlug(teachers, rawSlug);
 
+  // Як і для груп: відомий довідник без такого викладача означає 404.
+  if (!teacher && teachers.length > 0) {
+    return { title: "Сторінку не знайдено", robots: { index: false, follow: true } };
+  }
+
   if (!teacher) {
     const fallbackUrl = `${SITE_URL}/teacher/${encodeURIComponent(rawSlug)}`;
     return {

@@ -1,8 +1,8 @@
 "use client";
 
-import { memo, useEffect, useState } from "react";
+import { memo, useSyncExternalStore } from "react";
 import type { ScheduleResponse } from "../../lib/api";
-import { getKyivNow, subscribeKyivNow, type KyivNowSnapshot } from "../../lib/lesson-card/kyivClock";
+import { ensureSharedKyivNowSnapshot, subscribeKyivNow } from "../../lib/lesson-card/kyivClock";
 import { describeNowNext, formatClock, resolveNowNext } from "../../lib/schedule/nowNext";
 import { formatPlural, formatRoom } from "../../lib/format";
 
@@ -16,18 +16,19 @@ function jumpToLesson(key: string) {
   card.scrollIntoView({ block: "center", behavior: reduce ? "instant" : "smooth" });
 }
 
+const subscribeToKyivNow = (onChange: () => void) => subscribeKyivNow(() => onChange());
+const getServerNow = () => null;
+
 /**
  * Смужка «Зараз / Далі» над парами сьогоднішнього дня: відлік до початку,
  * перерва чи поточна пара, наступна пара з аудиторією та прогрес проміжку.
  * Ховається для інших днів і після останньої пари.
  */
 export const NowNextStrip = memo(function NowNextStrip({ day }: { day: ScheduleResponse }) {
-  // null до монтування — щоб серверний HTML не залежав від часу (без розбіжності гідрації).
-  const [now, setNow] = useState<KyivNowSnapshot | null>(null);
-  useEffect(() => {
-    setNow(getKyivNow());
-    return subscribeKyivNow(setNow);
-  }, []);
+  // Сервер і гідратація бачать null (HTML не залежить від часу). Але коли смужка монтується
+  // вже на клієнті (звичайний випадок: розклад рендериться після гідратації), час відомий одразу —
+  // смужка зʼявляється в першому ж кадрі й не зсуває картки вниз (раніше давала CLS ≈ 0,03–0,07).
+  const now = useSyncExternalStore(subscribeToKyivNow, ensureSharedKyivNowSnapshot, getServerNow);
 
   const state = resolveNowNext(day, now);
   if (!state) return null;
@@ -65,13 +66,16 @@ export const NowNextStrip = memo(function NowNextStrip({ day }: { day: ScheduleR
           type="button"
           onClick={() => jumpToLesson(next.key)}
           className="mt-1 flex w-full min-h-9 items-baseline gap-1.5 rounded-lg text-left text-sm transition-colors duration-fast hover:text-sys-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-sys-accent"
-          aria-label={`Перейти до пари ${next.lessonNumber}: ${next.subject}, о ${formatClock(next.start)}${room ? `, ${room}` : ""}`}
+          // Імʼя кнопки — її видимий текст (WCAG 2.5.3); дію пояснює прихований хвіст.
         >
           <span className="shrink-0 font-semibold text-sys-text-secondary tabular-nums">
             {state.status === "before" ? "Перша" : "Далі"} о {formatClock(next.start)}
           </span>
-          <span className="min-w-0 truncate font-semibold text-sys-text-primary">{next.subject}</span>
-          {room && <span className="shrink-0 text-xs text-sys-text-secondary">· {room}</span>}
+          {/* Назва предмета має пріоритет: довга аудиторія («Лабораторія …») раніше була shrink-0,
+              витісняла предмет до нуля й вилазила за край смужки на 390px. */}
+          <span className="min-w-[40%] flex-1 truncate font-semibold text-sys-text-primary">{next.subject}</span>
+          {room && <span className="min-w-0 max-w-[45%] shrink truncate text-xs text-sys-text-secondary">· {room}</span>}
+          <span className="sr-only">, перейти до пари {next.lessonNumber}</span>
         </button>
       )}
 

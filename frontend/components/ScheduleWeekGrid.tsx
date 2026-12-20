@@ -294,9 +294,11 @@ export function ScheduleWeekGrid({
                 {longWeekday(day.date)}
               </span>
               {isToday ? (
-                <span className="shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-sys-accent/35 bg-sys-accent/15 text-xs font-bold text-sys-accent tracking-wide shadow-xs">
+                <span className="shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-sys-accent/35 bg-sys-accent/15 text-xs font-bold text-sys-accent tracking-wide shadow-xs lg:max-xl:px-1.5 lg:max-xl:py-1.5">
                   <span className="h-1.5 w-1.5 rounded-full bg-sys-accent live-dot-settle" />
-                  Сьогодні
+                  {/* На 1024–1279px колонка вузька: текст бейджа обрізав назву дня до «Сер…».
+                      Там лишаємо тільки крапку (картка й так підсвічена), текст — для скрінрідерів. */}
+                  <span className="lg:max-xl:sr-only">Сьогодні</span>
                 </span>
               ) : periodMeta ? (
                 <span
@@ -455,7 +457,9 @@ export function ScheduleWeekGrid({
   );
 
   return (
-    <div className="relative w-full pb-4 overflow-x-clip -mx-3 px-3">
+    // Без w-full: блок з від'ємними полями сам розтягується на ширину батька + 2×12px.
+    // З w-full права межа сітки була на 24px лівіше за рядок заголовка тижня.
+    <div className="relative pb-4 overflow-x-clip -mx-3 px-3">
       {/* Desktop (>= 1024px): 5-column synchronized CSS Grid by lesson numbers */}
       {renderDesktop && (
         <div

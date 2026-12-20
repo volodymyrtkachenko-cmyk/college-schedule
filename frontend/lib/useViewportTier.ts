@@ -58,12 +58,13 @@ function initViewportListeners() {
   listenersInitialized = true;
   computeClientSnapshot();
 
+  // Сповіщаємо підписників завжди: React сам порівнює знімок із тим, що відрендерено
+  // (Object.is), і не перерендерює зайвого. Попередня перевірка prev !== next губила
+  // оновлення, коли currentSnapshot уже встиг оновитися через getSnapshot під час рендера
+  // на проміжній ширині — tier лишався «mobile» на широкому екрані, і сторінка ставала порожньою.
   const notify = () => {
-    const prev = currentSnapshot;
-    const next = computeClientSnapshot();
-    if (prev !== next) {
-      subscribers.forEach((cb) => cb());
-    }
+    computeClientSnapshot();
+    subscribers.forEach((cb) => cb());
   };
 
   const mqlMobile = window.matchMedia("(max-width: 639px)");
@@ -77,6 +78,14 @@ function initViewportListeners() {
   mqlDesktop.addEventListener("change", notify);
   mqlPointer.addEventListener("change", notify);
   mqlReduced.addEventListener("change", notify);
+  // Страховка: подія "change" у matchMedia приходить лише на кроці рендерингу, і коли ширина
+  // встигає змінитися туди-назад між кадрами (швидке звуження/розширення вікна, зміна
+  // емуляції, повернення сторінки з bfcache), остання зміна губилася: tier лишався «mobile»
+  // на широкому екрані, і сторінка ставала порожньою (мобільний блок прихований CSS-ом,
+  // десктопний — не змонтований). computeClientSnapshot повертає той самий об'єкт, якщо
+  // tier не змінився, тож зайвих рендерів немає.
+  window.addEventListener("resize", notify, { passive: true });
+  window.addEventListener("pageshow", notify);
 }
 
 function subscribe(callback: () => void): () => void {
