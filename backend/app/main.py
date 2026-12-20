@@ -28,17 +28,10 @@ from app.services.push import push_loop
 from app.services.importer.worker import schedule_auto_import_loop
 
 def _configure_app_logging() -> None:
-    """Ensure app.* INFO logs emit under Uvicorn on the web dyno without breaking pytest caplog."""
-    import logging
+    """JSON-логи з request_id у продакшні, текст локально; не ламає pytest caplog."""
+    from app.core.observability import configure_logging
 
-    app_logger = logging.getLogger("app")
-    if app_logger.level == logging.NOTSET or app_logger.level > logging.INFO:
-        app_logger.setLevel(logging.INFO)
-    root_logger = logging.getLogger()
-    if not app_logger.handlers and not root_logger.handlers:
-        handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter("%(levelname)s: %(name)s: %(message)s"))
-        app_logger.addHandler(handler)
+    configure_logging()
 
 
 @asynccontextmanager
@@ -193,9 +186,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         "Unhandled %s on %s %s",
         type(exc).__name__, request.method, getattr(request.scope.get("route"), "path", "unknown"),
     )
+    from app.core.observability import error_body, get_request_id
+    rid = get_request_id()
     return JSONResponse(
         status_code=500,
-        content={"detail": "Внутрішня помилка сервера"},
+        content=error_body("Внутрішня помилка сервера"),
+        headers={"X-Request-ID": rid} if rid else None,
     )
 
 app.add_middleware(
@@ -234,6 +230,10 @@ async def analytics_middleware(request: Request, call_next):
         duration_ms = (time.time() - start_time) * 1000
         record_request_metrics(duration_ms, True)
         raise e
+
+# Зовнішній шар: request_id для кожного запиту + 503 замість зависання на блокуваннях БД.
+from app.core import observability
+observability.install(app)
 
 from app.routers import schedule_dated
 

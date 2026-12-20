@@ -1,16 +1,18 @@
 import json
 from datetime import timezone
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select, func, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import limiter
 from app.core.security import require_roles
 from app.database import get_db
 from app.models import Group, Setting, Subject, Teacher
 from app.models.entities import ClassroomCredential, DatedEdit
 from app.models.push import PushDevice
 from app.services.edit_history import undo_edit
+from app.services.health_checks import readiness
 from app.services.push import public_key
 
 router = APIRouter(prefix="/health", tags=["health"])
@@ -20,7 +22,22 @@ admin = require_roles("admin")
 @router.get("")
 @router.get("/")
 async def health_check():
+    """Liveness: процес живий. БД не чіпає (для частих пінгів)."""
     return {"status": "ok"}
+
+
+@router.get("/ready")
+@limiter.limit("60/minute")
+async def readiness_check(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    """Readiness: БД, міграції, свіжість синку Classroom, імпорт, генерація, місце в БД.
+
+    200 — ok або degraded (сайт працює, але щось потребує уваги); 503 — БД недоступна
+    або схема відстає від коду. Відповідь кешується на 10 с.
+    """
+    body, code = await readiness(db)
+    response.status_code = code
+    response.headers["Cache-Control"] = "no-store"
+    return body
 
 
 @router.get("/ip")
