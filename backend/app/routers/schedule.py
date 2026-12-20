@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.schemas import LessonMutation, ScheduleItem, ScheduleResponse
+from app.core.background import spawn
 from app.core.security import require_roles
 from app.models import Group, Teacher, ImportedScheduleChange, Schedule, Subject, User, ScheduleVersion, SchedulePeriod
 from sqlalchemy import and_
@@ -277,7 +278,9 @@ async def today(
 ):
     from app.services.classroom.worker import run_background_sync_task, should_trigger_background_sync
     if should_trigger_background_sync(group_id):
-        background_tasks.add_task(run_background_sync_task, group_id, user_triggered=True)
+        # Not BackgroundTasks: that would keep this request's DB connection checked out until
+        # the sync finishes (see app.core.background).
+        spawn(run_background_sync_task, group_id, user_triggered=True)
 
     target = today_local()
     if target.isoweekday() > 5:
@@ -365,7 +368,9 @@ async def week(
 ):
     from app.services.classroom.worker import run_background_sync_task, should_trigger_background_sync
     if should_trigger_background_sync(group_id):
-        background_tasks.add_task(run_background_sync_task, group_id, user_triggered=True)
+        # Not BackgroundTasks: that would keep this request's DB connection checked out until
+        # the sync finishes (see app.core.background).
+        spawn(run_background_sync_task, group_id, user_triggered=True)
 
     requested = target_date or today_local()
     start = requested - timedelta(days=requested.isoweekday() - 1)

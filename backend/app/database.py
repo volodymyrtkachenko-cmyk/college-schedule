@@ -18,6 +18,8 @@ def normalize_database_url(url: str) -> str:
 def build_postgres_engine_kwargs(db_url: str) -> dict:
     """Keep per-dyno pool modest so web + worker + release fit inside Supabase session limits."""
     connect_args: dict = {
+        # Fail fast instead of hanging a request when the database host is unreachable.
+        "connect_timeout": int(os.environ.get("DB_CONNECT_TIMEOUT", "10")),
         "keepalives": 1,
         "keepalives_idle": 30,
         "keepalives_interval": 10,

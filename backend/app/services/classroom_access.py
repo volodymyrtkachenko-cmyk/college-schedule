@@ -36,7 +36,31 @@ _PIN_FAIL_MAX = 15
 _PIN_FAIL_TRACKER: dict[str, list[float]] = {}
 
 
+# Anonymous /api/classroom/groups/{id}/status answers carry no personal data (see diagnostics),
+# so one copy per group can serve every guest for a few seconds. This removes ~6 DB round trips
+# from the most frequent request on the "homework" screen.
+GUEST_STATUS_TTL = 10.0
+_GUEST_STATUS_CACHE: dict[int, tuple[float, tuple, dict]] = {}
+
+
+def get_cached_guest_status(group_id: int, revision: tuple) -> Optional[dict]:
+    hit = _GUEST_STATUS_CACHE.get(group_id)
+    if hit is None or hit[1] != revision or (_time.monotonic() - hit[0]) >= GUEST_STATUS_TTL:
+        return None
+    return dict(hit[2])
+
+
+def store_guest_status(group_id: int, revision: tuple, payload: dict) -> None:
+    if len(_GUEST_STATUS_CACHE) >= _ACCESS_CACHE_MAX:
+        _GUEST_STATUS_CACHE.clear()
+    _GUEST_STATUS_CACHE[group_id] = (_time.monotonic(), revision, dict(payload))
+
+
 def invalidate_classroom_access_cache(group_id: Optional[int] = None) -> None:
+    if group_id is None:
+        _GUEST_STATUS_CACHE.clear()
+    else:
+        _GUEST_STATUS_CACHE.pop(group_id, None)
     if group_id is None:
         _ACCESS_CACHE.clear()
         return

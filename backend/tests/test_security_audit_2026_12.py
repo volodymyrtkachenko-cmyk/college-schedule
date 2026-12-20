@@ -350,3 +350,54 @@ def test_admin_access_token_is_short_lived_by_default():
     fresh = Settings(_env_file=None, access_token_expire_minutes=Settings.model_fields["access_token_expire_minutes"].default)
     assert fresh.access_token_expire_minutes <= 60
     assert fresh.refresh_token_expire_days >= 30  # the session itself still lasts, via rotation
+
+
+@pytest.mark.anyio
+async def test_guest_classroom_status_is_cached_and_invalidated(audit_client):
+    client, sessions = audit_client
+    from app.services import cache_rev
+    async with sessions() as db:
+        group = Group(name="cache-group", is_active=True)
+        db.add(group)
+        await db.commit()
+        gid = group.id
+    first = (await client.get(f"/api/classroom/groups/{gid}/status")).json()
+    assert first["total_accounts_count"] == 0
+    async with sessions() as db:
+        db.add(ClassroomCredential(group_id=gid, google_user_id="g-new", email="new@kre.dp.ua",
+                                   is_active=True, last_synced_at=datetime.now(timezone.utc)))
+        await db.commit()
+    # Within the TTL guests may see the cached copy...
+    assert (await client.get(f"/api/classroom/groups/{gid}/status")).json()["total_accounts_count"] == 0
+    # ...but any change to the group (cache_rev bump after a sync/edit) is visible at once.
+    cache_rev.bump([gid])
+    assert (await client.get(f"/api/classroom/groups/{gid}/status")).json()["total_accounts_count"] == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path", ["/api/schedule/today?group_id=1", "/api/schedule/week?group_id=1"])
+async def test_public_schedule_does_not_wait_for_classroom_sync(audit_client, monkeypatch, path):
+    """Regression for the pool deadlock found by the k6 spike test.
+
+    With FastAPI >= 0.118 a BackgroundTasks job keeps the request's DB session open until it
+    finishes, so a sync that needs its own connection could starve the pool. The sync must be
+    detached: the response arrives even while the job is still running.
+    """
+    import asyncio
+    from app.services.classroom import worker
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_sync(*args, **kwargs):
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(worker, "should_trigger_background_sync", lambda *_: True)
+    monkeypatch.setattr(worker, "run_background_sync_task", slow_sync)
+    client, _ = audit_client
+    try:
+        response = await asyncio.wait_for(client.get(path), timeout=10)
+        assert response.status_code in (200, 304)
+        await asyncio.wait_for(started.wait(), timeout=5)
+    finally:
+        release.set()

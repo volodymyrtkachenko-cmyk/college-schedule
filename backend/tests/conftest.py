@@ -20,6 +20,8 @@ def _reset():
     invalidate_bell_cache()
     invalidate_projection_cache()
     classroom_router._last_request_trigger.clear()
+    from app.services.classroom_access import invalidate_classroom_access_cache
+    invalidate_classroom_access_cache()
     from app.main import app
     if hasattr(app.state, "limiter"):
         app.state.limiter.reset()
