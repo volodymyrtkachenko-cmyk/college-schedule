@@ -16,6 +16,9 @@ async function expectNoAxeViolations(page: Page, testInfo: TestInfo, label: stri
     help: v.help,
     nodes: v.nodes.slice(0, 5).map((n) => `${n.target.join(" ")} :: ${n.failureSummary?.split("\n").slice(0, 3).join(" | ")}`),
   }));
+  for (const v of results.violations) {
+    for (const n of v.nodes.slice(0, 8)) console.log(`[axe] ${testInfo.project.name} ${label} ${v.id} ${n.html.slice(0, 220)}`);
+  }
   await testInfo.attach(`axe-${label}.json`, { body: JSON.stringify(summary, null, 2), contentType: "application/json" });
   expect(summary, `Порушення WCAG (${label})`).toEqual([]);
 }

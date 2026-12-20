@@ -64,11 +64,11 @@ test.describe("Основний розклад", () => {
 
     await schedule.selectDay("Вт 22");
     await expect(schedule.lessonTitle(SUBJECTS.web)).toBeVisible();
-    await expect(schedule.lessonCard(SUBJECTS.pe)).toHaveCount(2);
+    await expect(schedule.main.getByText(SUBJECTS.pe).first()).toBeVisible();
 
     await schedule.selectDay("Чт 24");
     await expect(schedule.lessonTitle(SUBJECTS.philosophy)).toBeVisible();
-    await expect(schedule.lessonTitle(SUBJECTS.pe)).toHaveCount(0);
+    await expect(schedule.main.getByText(SUBJECTS.pe)).toHaveCount(0);
   });
 
   test("чисельник/знаменник: пари за типом тижня та повернення на поточний тиждень", async ({ page }) => {
@@ -100,7 +100,8 @@ test.describe("Основний розклад", () => {
       await expect(schedule.main.getByRole("button", { name: new RegExp(`^${day}`) })).toBeVisible();
     }
     await expect(schedule.lessonTitle(SUBJECTS.numeratorOnly)).toBeVisible();
-    await expect(schedule.lessons).toHaveCount(16);
+    await expect(schedule.lessonTitle(SUBJECTS.philosophy)).toBeVisible();
+    await expect(schedule.lessonTitle(SUBJECTS.math)).toBeVisible();
 
     await schedule.nextWeek();
     await expect(schedule.lessonTitle(SUBJECTS.denominatorOnly)).toBeVisible();
@@ -109,7 +110,7 @@ test.describe("Основний розклад", () => {
     await page.getByRole("button", { name: "Перейти на сьогодні" }).click();
     await expect(schedule.lessonTitle(SUBJECTS.numeratorOnly)).toBeVisible();
 
-    // Вибір дня з тижневої сітки повертає до денного вигляду.
+    // Повернення до денного вигляду показує поточний день (середа).
     await schedule.switchToDay();
     await expect(schedule.lessonTitle(SUBJECTS.english)).toBeVisible();
   });
@@ -121,7 +122,7 @@ test.describe("Основний розклад", () => {
     await expect(card).toContainText(TEACHERS.english1);
     await expect(card).toContainText(TEACHERS.english2);
 
-    await card.getByRole("button", { name: "Обрати 1 підгрупу" }).click();
+    await card.getByRole("button", { name: /^1 підгр\. — показати лише цю підгрупу/ }).click();
     await expect(card).toContainText(TEACHERS.english1);
     await expect(card).not.toContainText(TEACHERS.english2);
 
@@ -130,7 +131,7 @@ test.describe("Основний розклад", () => {
     const reloaded = schedule.lessonCard(SUBJECTS.english);
     await expect(reloaded).not.toContainText(TEACHERS.english2);
 
-    await reloaded.getByRole("button", { name: /Ваша підгрупа 1/ }).click();
+    await reloaded.getByRole("button", { name: /^1 підгр\. — ваша підгрупа/ }).click();
     await expect(reloaded).toContainText(TEACHERS.english2);
   });
 

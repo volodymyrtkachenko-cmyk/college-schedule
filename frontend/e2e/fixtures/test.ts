@@ -24,6 +24,10 @@ const matches = (value: string, patterns: Allow[]) =>
 // Шум, що не пов'язаний із застосунком (скасовані prefetch-запити Next.js тощо).
 const IGNORED_FAILURES: Allow[] = [/net::ERR_ABORTED/, /NS_BINDING_ABORTED/];
 
+// Артефакт тестового середовища: serviceWorkers:"block" змушує navigator.serviceWorker.register()
+// повертати undefined, і workbox-window (next-pwa) падає на registration.waiting. У справжньому браузері цього немає.
+const IGNORED_PAGE_ERRORS: Allow[] = [/Cannot read properties of undefined \(reading 'waiting'\)/];
+
 export const test = base.extend<Fixtures>({
   frozenClock: [
     async ({ page }, use) => {
@@ -49,7 +53,7 @@ export const test = base.extend<Fixtures>({
       });
       page.on("pageerror", (err) => {
         const text = `${err.name}: ${err.message}`;
-        if (!matches(text, consoleAllow)) found.push(`pageerror: ${text}`);
+        if (!matches(text, consoleAllow) && !matches(text, IGNORED_PAGE_ERRORS)) found.push(`pageerror: ${text}`);
       });
       page.on("response", (res) => {
         const status = res.status();
@@ -69,6 +73,16 @@ export const test = base.extend<Fixtures>({
         allowHttp: (p) => httpAllow.push(p),
         problems: () => [...found],
       });
+
+      // Діагностика для CI: при падінні друкуємо URL і ARIA-знімок сторінки (артефакти можуть бути недоступні).
+      if (testInfo.status !== testInfo.expectedStatus && !page.isClosed()) {
+        try {
+          const snapshot = await page.locator("body").ariaSnapshot({ timeout: 3_000 });
+          console.log(`\n[diag] ${testInfo.project.name} › ${testInfo.title}\n[diag] url: ${page.url()}\n${snapshot.slice(0, 7000)}\n[diag-end]`);
+        } catch {
+          console.log(`[diag] ${testInfo.title}: не вдалося зняти ARIA-знімок`);
+        }
+      }
 
       if (found.length > 0) {
         await testInfo.attach("console-and-network-problems", {

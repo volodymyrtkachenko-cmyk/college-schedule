@@ -75,7 +75,7 @@ export async function auditLayout(page: Page): Promise<LayoutReport> {
       if (available <= 0) continue;
       ctx.font = `${st.fontStyle} ${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
       const letterSpacing = parseFloat(st.letterSpacing) || 0;
-      for (const word of (html.textContent || "").split(/[\s/]+/).filter((w) => w.length > 3)) {
+      for (const word of (html.textContent || "").split(/[\s/\-–—]+/).filter((w) => w.length > 3)) {
         const width = ctx.measureText(word).width + letterSpacing * word.length;
         if (width > available + 0.5) {
           brokenWords.push(`«${word}» ${Math.round(width)}px > ${Math.round(available)}px у ${describe(html)}`);

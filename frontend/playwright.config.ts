@@ -33,8 +33,8 @@ export default defineConfig({
   outputDir: "./test-results",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 1 : 0,
-  workers: process.env.CI ? 2 : undefined,
+  retries: Number(process.env.E2E_RETRIES ?? (process.env.CI ? 1 : 0)),
+  workers: process.env.CI ? 3 : undefined,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   reporter: process.env.CI

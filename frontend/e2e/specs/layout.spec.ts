@@ -17,6 +17,7 @@ async function capture(page: Page, testInfo: TestInfo, name: string, opts: { che
   await page.screenshot({ path: file, fullPage: true, animations: "disabled" });
   await testInfo.attach(`${name}.png`, { path: file, contentType: "image/png" });
   await testInfo.attach(`${name}.layout.json`, { body: JSON.stringify(report, null, 2), contentType: "application/json" });
+  console.log(`[layout] ${testInfo.project.name} ${name} ${JSON.stringify(report)}`);
 
   expect.soft(report.pageOverflowX, `${name}: горизонтальний скрол сторінки`).toBe(0);
   expect.soft(report.offenders, `${name}: елементи за межами екрана`).toEqual([]);
@@ -60,6 +61,7 @@ test("тижневий вигляд", async ({ page }, testInfo) => {
     const grid = await page.locator(".desktop-week-grid").boundingBox();
     const actions = await page.getByRole("button", { name: "Дії з розкладом" }).boundingBox();
     expect(grid && actions).toBeTruthy();
+    console.log(`[layout] ${testInfo.project.name} week-align grid=${JSON.stringify(grid)} actions=${JSON.stringify(actions)}`);
     expect.soft(Math.abs(grid!.x + grid!.width - (actions!.x + actions!.width)), "вирівнювання сітки тижня").toBeLessThanOrEqual(2);
   }
 

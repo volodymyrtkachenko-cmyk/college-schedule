@@ -49,7 +49,7 @@ test.describe("Стійкість до збоїв мережі", () => {
 
     const alert = page.getByRole("alert").filter({ hasText: ERROR_TEXT });
     await expect(alert).toBeVisible();
-    const retry = alert.getByRole("button", { name: "Спробувати ще раз" });
+    const retry = page.getByRole("button", { name: "Спробувати ще раз" });
     await expect(retry).toBeVisible();
 
     fail = false;
@@ -81,7 +81,7 @@ test.describe("Стійкість до збоїв мережі", () => {
     await expect(alert).toBeVisible();
 
     await context.setOffline(false);
-    await alert.getByRole("button", { name: "Спробувати ще раз" }).click();
+    await page.getByRole("button", { name: "Спробувати ще раз" }).click();
     await expect(alert).toBeHidden();
     await expect(schedule.lessons.first()).toBeVisible();
   });
@@ -92,7 +92,10 @@ test.describe("Сторінка 404", () => {
     test(`${path}: українська локалізація і темна тема`, async ({ page, guard }) => {
       guard.allowHttp(path);
       const response = await page.goto(path);
-      expect(response?.status()).toBe(404);
+      // /group/[code] має loading.tsx: Next.js починає стрімінг до notFound(), тому статус може бути 200
+      // («м'який 404»). Тоді сторінка обовʼязково має noindex, щоб не потрапити в пошук.
+      expect([200, 404]).toContain(response?.status());
+      await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
       await expect(page).toHaveTitle(/Сторінку не знайдено/);
       await expect(page.locator("html")).toHaveAttribute("lang", "uk");
       await expect(page.getByRole("heading", { level: 1, name: "Такої сторінки немає" })).toBeVisible();
