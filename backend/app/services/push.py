@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 from app.core.crypto import encrypt_token, decrypt_token
+from app.core.observability import job_context
 from app.core.time import now_local
 from app.database import async_session_factory
 from app.models import Group, Teacher, Setting
@@ -328,7 +329,8 @@ async def push_loop():
         return
     while True:
         try:
-            await tick()
+            with job_context("push_tick"):
+                await tick()
         except Exception as exc:
             logger.warning("Push tick failed (%s)", type(exc).__name__)
         await asyncio.sleep(45)

@@ -15,7 +15,9 @@ async def run() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    from app.core.observability import configure_logging
+
+    configure_logging()
     try:
         asyncio.run(run())
     except KeyboardInterrupt:

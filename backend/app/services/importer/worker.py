@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+from contextlib import asynccontextmanager
 from typing import Optional
 
 from sqlalchemy import delete, select
@@ -148,6 +149,16 @@ async def prune_stale_data(db: AsyncSession) -> dict:
     return stats
 
 
+@asynccontextmanager
+async def _import_job_session():
+    """Сесія БД для одного циклу автоімпорту з власним correlation_id у логах."""
+    from app.core.observability import job_context
+
+    with job_context("auto_import"):
+        async with async_session_factory() as db:
+            yield db
+
+
 async def schedule_auto_import_loop() -> None:
     """Фоновий цикл: розумно перевіряє сайт коледжу о 05:00 ранку (Пн-Пт) та о 20:00 ввечері (Нд-Чт) перед парами."""
     await asyncio.sleep(45)  # 45 секунд після старту сервера для завершення ініціалізації
@@ -178,7 +189,7 @@ async def schedule_auto_import_loop() -> None:
                 )
                 await asyncio.sleep(delay)
 
-            async with async_session_factory() as db:
+            async with _import_job_session() as db:
                 logger.info("Auto-import: executing scheduled check from college site...")
                 result = await execute_import_logic(db=db, weeks=2, actor_id=None)
                 meta = result.get("meta", {})

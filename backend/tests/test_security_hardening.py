@@ -93,7 +93,8 @@ async def test_unhandled_exception_masks_internal_details(sec_client):
         res = await client.get("/api/test-error-trigger")
         assert res.status_code == 500
         data = res.json()
-        assert data == {"detail": "Внутрішня помилка сервера"}
+        # Окрім загального тексту — лише request_id, за яким помилку знаходять у логах.
+        assert data == {"detail": "Внутрішня помилка сервера", "request_id": res.headers["x-request-id"]}
         assert "SecretDatabaseCredentialsShouldNotLeakToClient" not in res.text
         assert "trace" not in data
     finally:
