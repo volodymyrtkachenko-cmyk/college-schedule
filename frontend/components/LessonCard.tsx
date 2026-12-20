@@ -555,9 +555,10 @@ export const LessonCard = memo(function LessonCard({
               isDay ? "h-[2px]" : "h-[2.5px]"
             }`}
           >
+            {/* scaleX замість width: прогрес оновлюється щохвилини без перерахунку layout */}
             <div
-              className="relative h-full overflow-hidden bg-sys-accent transition-[width] duration-300 ease-out"
-              style={{ width: `${progressPercent}%` }}
+              className="h-full w-full origin-left bg-sys-accent transition-transform duration-slow ease-smooth transform-gpu motion-reduce:transition-none"
+              style={{ transform: `scaleX(${progressPercent / 100})` }}
             />
           </div>
         </div>

@@ -3160,3 +3160,106 @@ html.light .app-prism-beams {
   color: rgb(var(--sys-text-secondary));
   font-weight: 500;
 }
+
+/* ── Motion polish (PR #4): скелетони, поява контенту, каскад карток ───────────
+   Анімуються лише opacity і transform. При prefers-reduced-motion усе статичне. */
+
+.skeleton-card {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.skeleton-bar {
+  border-radius: 0.375rem;
+  background: rgb(var(--sys-elevated));
+}
+
+.skeleton-bar[data-tone="soft"] {
+  background: rgb(var(--sys-elevated) / 0.6);
+}
+
+@keyframes skeleton-sweep {
+  from { transform: translate3d(-100%, 0, 0); }
+  to { transform: translate3d(100%, 0, 0); }
+}
+
+@keyframes content-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes day-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes now-next-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes empty-state-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Одна смуга-відблиск на всю картку замість пульсації кожного блоку:
+     менше шарів для композитора і спокійніше для ока. */
+  .skeleton-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(var(--sys-text-primary) / 0.05) 45%,
+      rgb(var(--sys-text-primary) / 0.08) 50%,
+      rgb(var(--sys-text-primary) / 0.05) 55%,
+      transparent 100%
+    );
+    animation: skeleton-sweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    animation-delay: calc(var(--skeleton-index, 0) * 90ms);
+    will-change: transform;
+  }
+
+  /* Лише opacity: transform на обгортці зламав би sticky-елементи всередині. */
+  .content-reveal {
+    animation: content-reveal 220ms var(--ease-smooth) backwards;
+  }
+
+  /* Каскад карток при перегортанні дня на телефоні (контейнер дня вже ковзає). */
+  .day-stagger > .day-stagger-item {
+    animation: day-card-in 260ms var(--ease-smooth) backwards;
+    animation-delay: calc(40ms + min(var(--stagger-index, 0), 5) * 28ms);
+  }
+
+  .now-next-enter {
+    animation: now-next-in 240ms var(--ease-smooth) backwards;
+  }
+
+  .empty-state-enter {
+    animation: empty-state-in 280ms var(--ease-smooth) backwards;
+  }
+}

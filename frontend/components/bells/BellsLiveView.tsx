@@ -403,8 +403,8 @@ export function BellsLiveView({ initialData }: { initialData: PublicBellsRespons
         {todayState.progressPct != null && (
           <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-sys-border/70">
             <div
-              className="h-full rounded-full bg-sys-accent transition-[width] duration-500"
-              style={{ width: `${todayState.progressPct}%` }}
+              className="h-full w-full origin-left bg-sys-accent transition-transform duration-500 ease-smooth transform-gpu motion-reduce:transition-none"
+              style={{ transform: `scaleX(${Math.min(100, Math.max(0, todayState.progressPct)) / 100})` }}
             />
           </div>
         )}

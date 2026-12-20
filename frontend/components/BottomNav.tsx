@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { buildCurrentScheduleHref, isModifiedMouseClick } from "../lib/navigation";
 import { useMobileNav, MobileTab, isScheduleRoutePath } from "../lib/useMobileNav";
 import { useOnboardingStatus } from "../lib/useOnboardingStatus";
+import { useIsNotFound } from "./navigation/NotFoundMarker";
 
 export type { MobileTab };
 
@@ -44,7 +45,9 @@ export function BottomNav() {
 
   const isHiddenRoute = pathname?.startsWith("/admin") || pathname?.startsWith("/login");
   const { isOnboarded } = useOnboardingStatus();
-  const isOnSchedulePage = isScheduleRoutePath(pathname);
+  // На сторінці 404 шлях /group/<невідома> теж схожий на розклад — не будуємо від нього посилань.
+  const isNotFound = useIsNotFound();
+  const isOnSchedulePage = !isNotFound && isScheduleRoutePath(pathname);
   const isSettings = pathname?.startsWith("/settings");
 
   useEffect(() => {

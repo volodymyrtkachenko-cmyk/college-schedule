@@ -862,8 +862,8 @@ export function SubjectHubModal({
                         className="h-2 w-full rounded-full bg-sys-bg border border-sys-border/70 overflow-hidden"
                       >
                         <div
-                          className="h-full rounded-full bg-sys-accentSolid transition-[width] duration-300 ease-out"
-                          style={{ width: `${progressPct}%` }}
+                          className="h-full w-full origin-left bg-sys-accentSolid transition-transform duration-slow ease-smooth transform-gpu motion-reduce:transition-none"
+                          style={{ transform: `scaleX(${Math.min(100, Math.max(0, progressPct)) / 100})` }}
                         />
                       </div>
                     )}

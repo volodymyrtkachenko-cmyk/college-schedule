@@ -7,6 +7,7 @@ import { ScheduleWeekGrid } from "../ScheduleWeekGrid";
 import { DesktopScheduleSidebar } from "./DesktopScheduleSidebar";
 import { DesktopFocusDaySwitcher } from "./DesktopFocusDaySwitcher";
 import { DesktopWeekHeaderBar } from "./DesktopWeekHeaderBar";
+import { NowNextStrip } from "./NowNextStrip";
 import type { useScheduleSelection } from "./useScheduleSelection";
 
 type Sidebar = ComponentProps<typeof DesktopScheduleSidebar>;
@@ -67,6 +68,10 @@ export function DesktopScheduleView({ sel, actions, mode, shouldReduceMotion, we
             <p className="mb-1 text-sm text-sys-text-secondary">
               Сьогодні вихідний · показано найближчий навчальний день
             </p>
+          )}
+
+          {effectiveDay?.date === sel.todayActualIso && !sel.isWeekend && (
+            <NowNextStrip key={effectiveDay.date} day={effectiveDay} />
           )}
 
           <div className="relative w-full">
