@@ -160,15 +160,13 @@ export function DesktopScheduleSidebar({
       <div className="desktop-sidebar-track flex flex-col gap-6 sticky top-[72px]">
         {/* Week & Navigator Card */}
         <div className="desktop-sidebar-card desktop-sidebar-card-1 rounded-2xl border border-sys-border bg-sys-card p-5 shadow-sm">
-          {/* Рядок 1: номер і тип тижня + кнопка фокусу; рядок 2: діапазон дат + «Наступний».
-              Раніше все стояло в одному рядку, і на 1280–1440px «чисельник» відривався від «•». */}
-          <div className="pb-3.5 border-b border-sys-border/50 min-w-0">
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <div className="flex min-w-0 items-center gap-x-1.5 whitespace-nowrap text-xs font-bold uppercase tracking-wider text-sys-text-muted">
-                <span className="truncate">{currentWeekNumber ? `${currentWeekNumber} ТИЖДЕНЬ` : "РОЗКЛАД"}</span>
+          <div className="pb-3.5 border-b border-sys-border/50 flex items-center justify-between gap-2 min-w-0">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-bold uppercase tracking-wider text-sys-text-muted min-w-0">
+                <span>{currentWeekNumber ? `${currentWeekNumber} ТИЖДЕНЬ` : "РОЗКЛАД"}</span>
                 {weekType !== "both" && (
                   <>
-                    <span aria-hidden="true">•</span>
+                    <span>•</span>
                     <span
                       title={
                         weekType === "numerator"
@@ -182,29 +180,28 @@ export function DesktopScheduleSidebar({
                   </>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={onToggleFocusMode}
-                title="Фокус на розкладі (приховати панелі)"
-                aria-label="Фокус на розкладі (приховати панелі)"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-sys-border bg-sys-bg text-sys-text-secondary hover:text-sys-accent hover:border-sys-accent/40 transition-colors shrink-0 cursor-pointer"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect width="18" height="18" x="3" y="3" rx="2" />
-                  <path d="M15 3v18" />
-                  <path d="m11 15-3-3 3-3" />
-                </svg>
-              </button>
-            </div>
-            <div className="mt-1 flex items-center justify-between gap-2 min-w-0">
-              <h2 className="min-w-0 text-base xl:text-lg font-semibold text-sys-text-primary leading-snug [text-wrap:balance]">
+              <h2 className="text-base sm:text-lg font-semibold text-sys-text-primary mt-1 leading-snug break-words">
                 {weekRange}
               </h2>
-              <button type="button" onClick={onChangeWeek} disabled={!canChangeWeek}
-                className="min-h-10 shrink-0 rounded-xl px-2 text-xs font-semibold text-sys-accent hover:bg-sys-bg disabled:opacity-50">
-                {isCurrentWeek ? "Наступний →" : "Цей тиждень"}
-              </button>
             </div>
+
+            <button type="button" onClick={onChangeWeek} disabled={!canChangeWeek}
+              className="min-h-10 shrink-0 rounded-xl px-2 text-xs font-semibold text-sys-accent hover:bg-sys-bg disabled:opacity-50">
+              {isCurrentWeek ? "Наступний →" : "Цей тиждень"}
+            </button>
+            <button
+              type="button"
+              onClick={onToggleFocusMode}
+              title="Фокус на розкладі (приховати панелі)"
+              aria-label="Фокус на розкладі (приховати панелі)"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-sys-border bg-sys-bg text-sys-text-secondary hover:text-sys-accent hover:border-sys-accent/40 transition-colors shrink-0 cursor-pointer"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect width="18" height="18" x="3" y="3" rx="2" />
+                <path d="M15 3v18" />
+                <path d="m11 15-3-3 3-3" />
+              </svg>
+            </button>
           </div>
 
           <div className="mt-4">

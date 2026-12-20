@@ -1,5 +1,7 @@
 name: E2E (Playwright)
 on:
+  push:
+    branches: [test/e2e-baseline-before]
   pull_request:
     branches: [main]
     paths:

@@ -37,12 +37,7 @@ import { useScheduleSelection, useWeekAnchor } from "./schedule/useScheduleSelec
 const ScheduleToolsDialog = dynamic(() => import("./schedule/ScheduleToolsDialog").then(m => m.ScheduleToolsDialog), { ssr: false });
 const DayPager = dynamic(() => import("./DayPager").then((m) => m.DayPager));
 const MobileWeekDaysStrip = dynamic(() => import("./MobileWeekDaysStrip").then((m) => m.MobileWeekDaysStrip));
-const loadScheduleWeekGrid = () => import("./ScheduleWeekGrid");
-// Без loading-заглушки перший перехід «День → Тиждень» на планшеті показував порожній екран,
-// поки вантажився чанк сітки. Тепер — скелетон, а сам чанк підвантажується у фоні (див. нижче).
-const ScheduleWeekGrid = dynamic(() => loadScheduleWeekGrid().then((m) => m.ScheduleWeekGrid), {
-  loading: () => <ScheduleLoadingSkeleton rows={3} />,
-});
+const ScheduleWeekGrid = dynamic(() => import("./ScheduleWeekGrid").then((m) => m.ScheduleWeekGrid));
 const DesktopScheduleView = dynamic(() => import("./schedule/DesktopScheduleView").then(m => m.DesktopScheduleView),
   { ssr: false, loading: () => <ScheduleLoadingSkeleton rows={4} /> });
 const DesktopToolbar = dynamic(() => import("./schedule/DesktopToolbar").then(m => m.DesktopToolbar), { ssr: false });
@@ -175,23 +170,6 @@ export function SchedulePageClient({
   const [subjectHubTarget, setSubjectHubTarget] = useState<SubjectHubTarget | null>(null);
   const [taskDetailOpen, setTaskDetailOpen, taskDetailMounted] = useLazyDialog();
   const [taskDetailPayload, setTaskDetailPayload] = useState<TaskDetailOpenPayload | null>(null);
-
-  // Перемикач «Тиждень» є від 640px: підвантажуємо чанк сітки, щойно браузер вільний,
-  // щоб перший перехід не чекав мережі.
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia?.("(min-width: 640px)").matches) return;
-    const preload = () => void loadScheduleWeekGrid().catch(() => {});
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (w.requestIdleCallback) {
-      const id = w.requestIdleCallback(preload, { timeout: 3000 });
-      return () => w.cancelIdleCallback?.(id);
-    }
-    const timer = window.setTimeout(preload, 1500);
-    return () => window.clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     const onOpenTaskDetail = (event: Event) => {

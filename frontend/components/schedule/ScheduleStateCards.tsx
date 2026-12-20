@@ -57,21 +57,18 @@ export function ScheduleErrorState({
         isDesktop ? "p-8 max-w-xl mx-auto" : "p-6"
       }`}
     >
-      {/* role="alert": скрінрідер озвучує помилку одразу, кнопки лишаються поза live-регіоном. */}
-      <div role="alert" className="space-y-3">
-        <p
-          className={
-            isDesktop
-              ? "text-base font-semibold text-sys-text-primary"
-              : "text-sm font-medium text-sys-text-primary"
-          }
-        >
-          {error}
-        </p>
-        <p className={isDesktop ? "text-xs sm:text-sm text-sys-text-secondary" : "text-xs text-sys-text-secondary"}>
-          Оберіть іншу групу чи викладача або спробуйте ще раз.
-        </p>
-      </div>
+      <p
+        className={
+          isDesktop
+            ? "text-base font-semibold text-sys-text-primary"
+            : "text-sm font-medium text-sys-text-primary"
+        }
+      >
+        {error}
+      </p>
+      <p className={isDesktop ? "text-xs sm:text-sm text-sys-text-secondary" : "text-xs text-sys-text-secondary"}>
+        Оберіть іншу групу чи викладача або спробуйте ще раз.
+      </p>
       <div className={`flex items-center justify-center ${isDesktop ? "gap-3 pt-2" : "gap-2 pt-1"}`}>
         <button
           type="button"

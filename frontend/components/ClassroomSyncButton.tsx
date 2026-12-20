@@ -108,14 +108,7 @@ export function ClassroomSyncButton({
       type="button"
       onClick={() => void handleSync()}
       disabled={syncing}
-      // Імʼя починається з видимого підпису кнопки (WCAG 2.5.3 «Label in Name»).
-      aria-label={
-        syncing
-          ? undefined
-          : isLinked
-            ? compact ? "Оновити Classroom (прив'язано)" : "Classroom прив'язано"
-            : compact ? "Підключити Google Classroom" : "Прив'язати Classroom"
-      }
+      aria-label={isLinked ? "Classroom прив'язано" : "Прив'язати Classroom"}
       title={
         isLinked
           ? `Classroom (прив'язано ${linkedEmail}) — натисніть для синхронізації`
