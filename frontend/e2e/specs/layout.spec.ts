@@ -127,3 +127,26 @@ test("розклад дзвінків і налаштування", async ({ pag
   await expect(page.locator("main")).toBeVisible();
   await capture(page, testInfo, "11-settings");
 });
+
+test("зміна розміру вікна (поворот планшета, звуження вікна) не ламає розклад", async ({ page }, testInfo) => {
+  const original = page.viewportSize()!;
+  const schedule = new SchedulePage(page);
+  await schedule.gotoGroup("85");
+  if (original.width >= 1024) {
+    await schedule.switchToWeek();
+    await schedule.nextWeek();
+    await expect(schedule.lessonTitle(SUBJECTS.denominatorOnly)).toBeVisible();
+  }
+
+  const visibleText = () => page.evaluate(() => document.body.innerText.trim().length);
+  const before = await visibleText();
+  // Ланцюжок, що трапляється в житті: вузьке вікно → планшет → назад до початкового розміру.
+  for (const size of [{ width: 375, height: 800 }, { width: 800, height: 1024 }, original]) {
+    await page.setViewportSize(size);
+    await page.waitForTimeout(400);
+    const text = await visibleText();
+    console.log(`[resize] ${testInfo.project.name} ${size.width}x${size.height} text=${text} before=${before}`);
+    await expect(page.locator("main").getByRole("heading", { level: 3 }).first(), `розклад видно на ${size.width}px`).toBeVisible();
+  }
+  expect(await visibleText(), "після повернення розміру сторінка не порожня").toBeGreaterThan(before * 0.5);
+});
