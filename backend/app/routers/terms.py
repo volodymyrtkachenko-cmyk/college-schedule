@@ -52,8 +52,9 @@ async def get_current_term(db: AsyncSession = Depends(get_db)):
 async def calculate_workload_endpoint(
     term_id: Optional[int] = Query(None),
     course: int = Query(..., ge=1, le=4),
-    total_hours: Optional[int] = Query(None, ge=0),
-    pairs_per_2_weeks: Optional[int] = Query(None, ge=0),
+    # Upper bounds keep float maths finite (a 400-digit value used to raise OverflowError -> 500).
+    total_hours: Optional[int] = Query(None, ge=0, le=10000),
+    pairs_per_2_weeks: Optional[int] = Query(None, ge=0, le=200),
     db: AsyncSession = Depends(get_db),
 ):
     """

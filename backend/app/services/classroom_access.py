@@ -81,8 +81,7 @@ async def check_teacher_access(
                             .where(User.username == str(sub))
                         )
                 if u is not None and u.is_active:
-                    token_sv = payload.get("session_version")
-                    if not token_sv or token_sv == getattr(u, "session_version", 1):
+                    if payload.get("session_version") == getattr(u, "session_version", 1):
                         if u.role in ("admin", "teacher"):
                             return True
                         if u.role == "editor" and group_id is not None:
@@ -166,7 +165,8 @@ async def check_classroom_group_access(
     Checks if the requester has authorized access to group_id's online meetings and classroom tasks.
     Returns True if:
     - User is an authorized teacher or admin (via Teacher PIN or JWT)
-    - Request carries a valid signed X-Classroom-Session (or classroom_session query param) belonging to group_id
+    - Request carries a valid signed X-Classroom-Session header belonging to group_id (never a query
+      parameter: URLs are written to router and proxy logs)
     - (When CLASSROOM_LEGACY_AUTH=true) Request carries legacy X-Classroom-User-Id or X-Classroom-Email
       that belongs to group_id in ClassroomCredential or GroupStudent (logged at WARNING level)
     """
@@ -185,7 +185,6 @@ async def check_classroom_group_access(
     # 2. Check signed Classroom session token (verified identity)
     raw_session_token = (
         request.headers.get("x-classroom-session")
-        or request.query_params.get("classroom_session")
     )
     if raw_session_token:
         verified = verify_classroom_session_token(raw_session_token)
@@ -211,11 +210,9 @@ async def check_classroom_group_access(
     # 3. Legacy fallback: unverified X-Classroom-User-Id / X-Classroom-Email
     classroom_uid = (
         request.headers.get("x-classroom-user-id")
-        or request.query_params.get("classroom_user_id")
     )
     classroom_email = (
         request.headers.get("x-classroom-email")
-        or request.query_params.get("classroom_email")
     )
     if classroom_email:
         classroom_email = classroom_email.strip().lower()

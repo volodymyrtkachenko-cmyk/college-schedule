@@ -75,7 +75,7 @@ class DatedBatchItem(BaseModel):
 
 class DatedBatchPayload(BaseModel):
     action: Literal["copy", "move"]
-    items: List[DatedBatchItem]
+    items: List[DatedBatchItem] = Field(max_length=200)
     skip_conflicts: Optional[bool] = False
 
 @router.post("/cancel")

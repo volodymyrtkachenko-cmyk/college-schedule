@@ -6,6 +6,7 @@ import { useAuth } from "../../lib/auth";
 import { useEffect, useRef, useState } from "react";
 import { m, AnimatePresence, useReducedMotion } from "framer-motion";
 import { api, ReferenceResource } from "../../lib/api";
+import { BACKEND_API_URL } from "../../lib/site";
 
 export const referenceLabels: Record<ReferenceResource, string> = {
   faculties: "Спеціальності",
@@ -275,7 +276,7 @@ export function AdminNav({ active }: { active: string }) {
       try {
         const session = await api.auth.ensureAuthenticated();
         const res = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/metrics`,
+          `${BACKEND_API_URL}/api/metrics`,
           {
             headers: { Authorization: `Bearer ${session.access_token}` },
           }

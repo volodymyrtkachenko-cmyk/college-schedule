@@ -3,6 +3,7 @@ import {
   clearStoredAdminSession,
   isJwtFresh,
   loadStoredAdminSession,
+  needsProactiveRefresh,
   purgePrivateClientCaches,
   saveStoredAdminSession,
 } from "./authStorage";
@@ -311,7 +312,7 @@ async function refresh(): Promise<AuthSession> {
 async function bootstrap(): Promise<AuthSession> {
   if (logoutPending) throw new AuthSupersededError();
   if (currentSession) {
-    if (!isJwtFresh(currentSession.access_token, 2 * 86400)) {
+    if (needsProactiveRefresh(currentSession.access_token)) {
       refresh().catch(() => {});
     }
     return currentSession;
@@ -320,7 +321,7 @@ async function bootstrap(): Promise<AuthSession> {
   if (stored.session && stored.isAccessFresh) {
     accessToken = stored.session.access_token;
     currentSession = stored.session;
-    if (!isJwtFresh(accessToken, 2 * 86400)) {
+    if (needsProactiveRefresh(accessToken)) {
       refresh().catch(() => {});
     }
     return currentSession;
@@ -448,7 +449,7 @@ export const authApi = {
     if (logoutPending) return;
     const token = currentSession?.access_token || loadStoredAdminSession().session?.access_token;
     if (!token) return;
-    if (!isJwtFresh(token, 2 * 86400)) {
+    if (needsProactiveRefresh(token)) {
       await refresh().catch(() => {});
     }
   },

@@ -33,7 +33,11 @@ def upgrade():
     # 2. Sync any additional strict/fixed fields from Neon if reachable
     try:
         import psycopg
-        neon_url = "postgresql://neondb_owner:npg_OjW4Zdk7ERPy@ep-mute-resonance-b15fvcwp-pooler.c-5.eu-central-1.aws.neon.tech/neondb?sslmode=require"
+        import os
+        # Never hard-code credentials: an optional legacy source is read from the environment only.
+        neon_url = (os.environ.get("LEGACY_NEON_SYNC_URL") or "").strip()
+        if not neon_url:
+            return
         with psycopg.connect(neon_url, connect_timeout=5) as conn:
             with conn.cursor() as cur:
                 cur.execute(

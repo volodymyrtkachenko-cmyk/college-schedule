@@ -245,8 +245,8 @@ async def _build_day_schedule(
 async def schedule(
     response: Response,
     request: Request = None,
-    group_id: int | None = None,
-    teacher_id: int | None = None,
+    group_id: int | None = Query(None, ge=1, le=2147483647),
+    teacher_id: int | None = Query(None, ge=1, le=2147483647),
     day_of_week: int | None = Query(None, ge=1, le=7),
     target_date: date | None = None,
     include_cancelled: bool = Query(False),
@@ -270,8 +270,8 @@ async def today(
     request: Request,
     response: Response,
     background_tasks: BackgroundTasks,
-    group_id: int | None = None,
-    teacher_id: int | None = None,
+    group_id: int | None = Query(None, ge=1, le=2147483647),
+    teacher_id: int | None = Query(None, ge=1, le=2147483647),
     include_cancelled: bool = Query(False),
     db: AsyncSession = Depends(get_db)
 ):
@@ -357,8 +357,8 @@ async def week(
     request: Request,
     response: Response,
     background_tasks: BackgroundTasks,
-    group_id: int | None = None,
-    teacher_id: int | None = None,
+    group_id: int | None = Query(None, ge=1, le=2147483647),
+    teacher_id: int | None = Query(None, ge=1, le=2147483647),
     target_date: date | None = None,
     include_cancelled: bool = Query(False),
     db: AsyncSession = Depends(get_db)

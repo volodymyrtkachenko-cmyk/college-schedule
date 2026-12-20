@@ -26,6 +26,15 @@ def verify_password(password: str, hashed_password: str) -> bool:
     return password_hash.verify(password, hashed_password)
 
 
+# Verifying against a throwaway hash keeps "unknown user" as slow as "wrong password",
+# so response time does not reveal which usernames exist.
+_DUMMY_PASSWORD_HASH = password_hash.hash("timing-equaliser-not-a-real-password")
+
+
+async def burn_password_check(password: str) -> None:
+    await asyncio.to_thread(password_hash.verify, password, _DUMMY_PASSWORD_HASH)
+
+
 async def hash_password_async(password: str) -> str:
     return await asyncio.to_thread(password_hash.hash, password)
 
@@ -117,7 +126,8 @@ async def get_current_user(
     user = await db.scalar(select(User).where(User.id == user_id))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="Користувач не активний або не існує")
-    if payload.get("session_version") and payload.get("session_version") != getattr(user, "session_version", 1):
+    # A token without session_version could never be revoked by "log out everywhere", so it is refused.
+    if payload.get("session_version") != getattr(user, "session_version", 1):
         raise HTTPException(status_code=401, detail="Сесія відкликана. Будь ласка, увійдіть знову.")
     return user
 

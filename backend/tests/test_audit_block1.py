@@ -152,7 +152,7 @@ async def test_finding_9_attribute_errors_resolved(block1_client):
     assert data[0]["change_type"] == "swap"
 
     # 2. settings.wipe_secret in /api/classroom/clear-all-data returns 403 instead of 500 AttributeError
-    res_wipe = await client.post("/api/classroom/clear-all-data?wipe_secret=wrong")
+    res_wipe = await client.post("/api/classroom/clear-all-data", headers={"X-Wipe-Secret": "wrong"})
     assert res_wipe.status_code == 403
 
 
