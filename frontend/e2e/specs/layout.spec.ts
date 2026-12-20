@@ -14,12 +14,21 @@ async function capture(page: Page, testInfo: TestInfo, name: string, opts: { che
   await page.waitForTimeout(700);
   const report: LayoutReport = await auditLayout(page);
   const file = testInfo.outputPath(`${testInfo.project.name}--${name}.png`);
+  const textBefore = await page.evaluate(() => document.body.innerText.length);
   await page.screenshot({ path: file, fullPage: true, animations: "disabled" });
   // CI: артефакти Actions не завжди можна завантажити, тому за потреби дублюємо стислий JPEG у лог.
   if (process.env.E2E_LOG_SCREENSHOTS === "1") {
     const jpeg = await page.screenshot({ fullPage: true, type: "jpeg", quality: 60, scale: "css", animations: "disabled" });
     console.log(`[shot:${testInfo.project.name}--${name}]${jpeg.toString("base64")}[/shot]`);
   }
+  await page.waitForTimeout(300);
+  const after = await page.evaluate(() => ({
+    text: document.body.innerText.length,
+    w: window.innerWidth,
+    h: window.innerHeight,
+    resizes: (window as unknown as { __e2eResizes?: string[] }).__e2eResizes ?? [],
+  }));
+  console.log(`[shot-state] ${testInfo.project.name} ${name} textBefore=${textBefore} after=${JSON.stringify(after)}`);
   await testInfo.attach(`${name}.png`, { path: file, contentType: "image/png" });
   await testInfo.attach(`${name}.layout.json`, { body: JSON.stringify(report, null, 2), contentType: "application/json" });
   console.log(`[layout] ${testInfo.project.name} ${name} ${JSON.stringify(report)}`);
@@ -33,6 +42,11 @@ async function capture(page: Page, testInfo: TestInfo, name: string, opts: { che
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(CLS_INIT_SCRIPT);
+  await page.addInitScript(() => {
+    const log: string[] = [];
+    (window as unknown as { __e2eResizes: string[] }).__e2eResizes = log;
+    window.addEventListener("resize", () => log.push(`${window.innerWidth}x${window.innerHeight}`));
+  });
 });
 
 test("денний розклад (середа з підгрупами)", async ({ page }, testInfo) => {

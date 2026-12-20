@@ -198,7 +198,7 @@ export function SubgroupTeacherBlock({
                   e.stopPropagation();
                   onQuickJump(item.target);
                 }}
-                className="font-medium text-sys-text-secondary no-underline underline-offset-2 hover:text-sys-accent hover:underline focus:outline-none"
+                className="text-left font-medium text-sys-text-secondary no-underline underline-offset-2 hover:text-sys-accent hover:underline focus:outline-none"
               >
                 {item.displayName}
               </button>

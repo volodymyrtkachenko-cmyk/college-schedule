@@ -105,8 +105,8 @@ test.describe("Стійкість до збоїв мережі", () => {
     await expect(banner).toBeVisible();
 
     await context.setOffline(false);
-    await banner.getByRole("button", { name: "Оновити" }).click();
-    await expect(banner).toBeHidden();
+    // Застосунок слухає подію online і сам оновлює тиждень; кнопка «Оновити» — запасний шлях.
+    await expect(banner).toBeHidden({ timeout: 15_000 });
     await schedule.selectDay("Пн 28");
     await expect(schedule.lessonTitle(SUBJECTS.denominatorOnly)).toBeVisible();
   });

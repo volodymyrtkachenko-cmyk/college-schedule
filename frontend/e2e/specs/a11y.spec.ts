@@ -117,6 +117,9 @@ test.describe("Доступність", () => {
     expect(unnamed).toEqual([]);
 
     await schedule.openPicker();
-    await expect(schedule.pickerDialog).toHaveAttribute("aria-modal", "true");
+    // Нативний <dialog>, відкритий через showModal(), модальний сам по собі (:modal); інакше потрібен aria-modal.
+    expect(
+      await schedule.pickerDialog.evaluate((d) => d.matches(":modal") || d.getAttribute("aria-modal") === "true"),
+    ).toBe(true);
   });
 });

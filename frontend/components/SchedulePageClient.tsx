@@ -36,7 +36,10 @@ import { useScheduleSelection, useWeekAnchor } from "./schedule/useScheduleSelec
 
 const ScheduleToolsDialog = dynamic(() => import("./schedule/ScheduleToolsDialog").then(m => m.ScheduleToolsDialog), { ssr: false });
 const DayPager = dynamic(() => import("./DayPager").then((m) => m.DayPager));
-const MobileWeekDaysStrip = dynamic(() => import("./MobileWeekDaysStrip").then((m) => m.MobileWeekDaysStrip));
+// Заглушки тієї ж висоти, що й справжні компоненти: поки вантажиться чанк, контент нижче не «стрибає» (CLS).
+const MobileWeekDaysStrip = dynamic(() => import("./MobileWeekDaysStrip").then((m) => m.MobileWeekDaysStrip), {
+  loading: () => <div aria-hidden="true" className="min-h-[48px] w-full border-b border-sys-border/60 bg-sys-card" />,
+});
 const loadScheduleWeekGrid = () => import("./ScheduleWeekGrid");
 // Без loading-заглушки перший перехід «День → Тиждень» на планшеті показував порожній екран,
 // поки вантажився чанк сітки. Тепер — скелетон, а сам чанк підвантажується у фоні (див. нижче).
@@ -45,7 +48,10 @@ const ScheduleWeekGrid = dynamic(() => loadScheduleWeekGrid().then((m) => m.Sche
 });
 const DesktopScheduleView = dynamic(() => import("./schedule/DesktopScheduleView").then(m => m.DesktopScheduleView),
   { ssr: false, loading: () => <ScheduleLoadingSkeleton rows={4} /> });
-const DesktopToolbar = dynamic(() => import("./schedule/DesktopToolbar").then(m => m.DesktopToolbar), { ssr: false });
+const DesktopToolbar = dynamic(() => import("./schedule/DesktopToolbar").then(m => m.DesktopToolbar), {
+  ssr: false,
+  loading: () => <div aria-hidden="true" className="sticky top-0 z-40 hidden lg:block h-14 border-b border-sys-border bg-sys-card" />,
+});
 const ContextSelectionModal = dynamic(() => import("./schedule/ContextSelectionModal").then((m) => m.ContextSelectionModal), { ssr: false });
 const WeekTypeBottomSheet = dynamic(() => import("./schedule/WeekTypeBottomSheet").then((m) => m.WeekTypeBottomSheet), { ssr: false });
 const DatePickerModal = dynamic(() => import("./DatePickerModal").then((m) => m.DatePickerModal), { ssr: false });

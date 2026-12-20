@@ -1,8 +1,8 @@
 "use client";
 
-import { memo, useEffect, useState } from "react";
+import { memo, useSyncExternalStore } from "react";
 import type { ScheduleResponse } from "../../lib/api";
-import { getKyivNow, subscribeKyivNow, type KyivNowSnapshot } from "../../lib/lesson-card/kyivClock";
+import { ensureSharedKyivNowSnapshot, subscribeKyivNow } from "../../lib/lesson-card/kyivClock";
 import { describeNowNext, formatClock, resolveNowNext } from "../../lib/schedule/nowNext";
 import { formatPlural, formatRoom } from "../../lib/format";
 
@@ -16,18 +16,19 @@ function jumpToLesson(key: string) {
   card.scrollIntoView({ block: "center", behavior: reduce ? "instant" : "smooth" });
 }
 
+const subscribeToKyivNow = (onChange: () => void) => subscribeKyivNow(() => onChange());
+const getServerNow = () => null;
+
 /**
  * Смужка «Зараз / Далі» над парами сьогоднішнього дня: відлік до початку,
  * перерва чи поточна пара, наступна пара з аудиторією та прогрес проміжку.
  * Ховається для інших днів і після останньої пари.
  */
 export const NowNextStrip = memo(function NowNextStrip({ day }: { day: ScheduleResponse }) {
-  // null до монтування — щоб серверний HTML не залежав від часу (без розбіжності гідрації).
-  const [now, setNow] = useState<KyivNowSnapshot | null>(null);
-  useEffect(() => {
-    setNow(getKyivNow());
-    return subscribeKyivNow(setNow);
-  }, []);
+  // Сервер і гідратація бачать null (HTML не залежить від часу). Але коли смужка монтується
+  // вже на клієнті (звичайний випадок: розклад рендериться після гідратації), час відомий одразу —
+  // смужка зʼявляється в першому ж кадрі й не зсуває картки вниз (раніше давала CLS ≈ 0,03–0,07).
+  const now = useSyncExternalStore(subscribeToKyivNow, ensureSharedKyivNowSnapshot, getServerNow);
 
   const state = resolveNowNext(day, now);
   if (!state) return null;
